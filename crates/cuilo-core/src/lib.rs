@@ -1,9 +1,10 @@
 //! Core engine for `cuilo`: packs, rendering, plan → apply, history and provenance.
 //!
-//! Layers, lowest first: [`model`] → template → imports → [`patch`] → [`pack`] → [`workspace`] →
+//! Layers, lowest first: [`model`] → template → imports → [`patch`] → [`pack`] → [`workspace`] → [`policy`] →
 //! [`history`] → [`plan`] → [`engine`]. Each layer only uses the ones below it.
 
 pub mod brand;
+pub mod directory;
 pub mod engine;
 pub mod event;
 pub mod format;
@@ -14,8 +15,10 @@ pub mod model;
 pub mod pack;
 pub mod patch;
 pub mod plan;
-mod process;
+pub mod policy;
+pub mod process;
 pub mod schema;
+pub mod strip;
 pub mod template;
 pub mod workspace;
 

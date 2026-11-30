@@ -39,13 +39,23 @@ impl Patcher for CssVarsPatcher {
 			.collect();
 		if missing.is_empty() {
 			return Ok(Patched::AlreadyApplied {
-				inserted: String::new(),
+				inserted: lines_within(text, block.open + 1, block.close, |line| {
+					vars.keys().any(|name| declares(line, name))
+				}),
 			});
 		}
 		let indent = body.lines().find(|line| !line.trim().is_empty()).map_or_else(
 			|| format!("{}  ", block.indent),
 			|line| line.chars().take_while(|c| *c == ' ' || *c == '\t').collect(),
 		);
+		if let Some(at) = missing_semicolon(text, block.open, block.close) {
+			let lines = declarations(&missing, &indent, ending);
+			let inserted = format!(";{ending}{}", lines.strip_suffix(ending).unwrap_or(&lines));
+			return Ok(Patched::Changed {
+				text: format!("{}{inserted}{}", &text[..at], &text[at..]),
+				inserted,
+			});
+		}
 		let line_start = text[..block.close].rfind('\n').map_or(0, |at| at + 1);
 		let closing_alone = text[line_start..block.close].trim().is_empty();
 		let (at, inserted) = if closing_alone {
@@ -89,7 +99,7 @@ fn find_block(text: &str, selector: &str) -> Option<Block> {
 }
 
 /// The `}` closing the `{` at `open`, skipping strings and comments.
-fn matching_brace(text: &str, open: usize) -> Option<usize> {
+pub(super) fn matching_brace(text: &str, open: usize) -> Option<usize> {
 	let bytes = text.as_bytes();
 	let mut depth = 0_usize;
 	let mut index = open;
@@ -113,6 +123,32 @@ fn matching_brace(text: &str, open: usize) -> Option<usize> {
 		index += 1;
 	}
 	None
+}
+
+/// Where the `;` that the last declaration of the block `text[open + 1..close]` lacks belongs, as in
+/// `h1 { color: red }`: right after its text, past trailing comments.
+pub(super) fn missing_semicolon(text: &str, open: usize, close: usize) -> Option<usize> {
+	let mut body = text[open + 1..close].trim_end();
+	while let Some(start) = body.strip_suffix("*/").and_then(|rest| rest.rfind("/*")) {
+		body = body[..start].trim_end();
+	}
+	let last = body.chars().next_back()?;
+	(!matches!(last, ';' | '{' | '}')).then_some(open + 1 + body.len())
+}
+
+/// The whole lines of `text` whose part within `from..to` passes `wanted`, line breaks included.
+fn lines_within(text: &str, from: usize, to: usize, wanted: impl Fn(&str) -> bool) -> String {
+	let mut lines = String::new();
+	let mut start = 0;
+	for line in text.split_inclusive('\n') {
+		let end = start + line.len();
+		let (inside_from, inside_to) = (start.max(from), end.min(to));
+		if inside_from < inside_to && wanted(&text[inside_from..inside_to]) {
+			lines.push_str(line);
+		}
+		start = end;
+	}
+	lines
 }
 
 /// Whether `body` already sets `--name`.
@@ -218,16 +254,31 @@ mod tests {
 	}
 
 	#[test]
-	fn apply_should_report_nothing_to_do() {
+	fn apply_should_report_the_declarations_already_there() {
 		assert_eq!(
 			apply(
-				"@theme inline {\n  --color-x: var(--x);\n}\n",
+				"@theme inline {\n  --color-y: red;\n  --color-x: var(--x);\n}\n",
 				&patch("@theme inline", &[("color-x", "blue")])
 			),
 			Patched::AlreadyApplied {
-				inserted: String::new()
+				inserted: "  --color-x: var(--x);\n".to_owned()
 			}
 		);
+	}
+
+	#[test]
+	fn apply_should_add_the_semicolon_a_last_declaration_lacks_within_the_region() {
+		for (css, patched) in [
+			(":root { --a: 1 }", ":root { --a: 1;\n --b: 2; }"),
+			(":root {\n  --a: 1\n}\n", ":root {\n  --a: 1;\n  --b: 2;\n}\n"),
+		] {
+			let Patched::Changed { text, inserted } = apply(css, &patch(":root", &[("b", "2")])) else {
+				panic!("expected a change");
+			};
+
+			assert_eq!(text, patched);
+			assert_eq!(text.replacen(&inserted, "", 1), css, "{inserted:?}");
+		}
 	}
 
 	#[test]

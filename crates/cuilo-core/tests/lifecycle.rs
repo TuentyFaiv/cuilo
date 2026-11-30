@@ -38,6 +38,7 @@ fn named(name: &str) -> Values {
 fn request<'a>(pack: &'a Pack, piece: &'a str, inputs: &'a Values) -> PieceRequest<'a> {
 	PieceRequest {
 		pack,
+		required: &[],
 		piece,
 		inputs,
 		variant: None,
@@ -76,6 +77,7 @@ fn adopt_should_record_existing_code_without_changing_it_and_then_merge_updates(
 	engine.apply(engine.plan_update(
 		&UpdateRequest {
 			pack: &v2,
+			required: &[],
 			granted: None,
 			on_conflict: OnConflict::Refuse,
 			force: false,

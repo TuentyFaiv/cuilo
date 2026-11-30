@@ -1,0 +1,121 @@
+---
+title: Lista un pack en el directorio
+description: Cómo lista el directorio de la comunidad packs hospedados en cualquier lugar, qué significan Revisado y Firmado, cómo se verifica y se integra un listado, y cómo carga cuilo un pack listado.
+---
+
+import { Steps } from "@astrojs/starlight/components";
+
+El [directorio de packs](/es-mx/directory/) muestra los packs oficiales y los de la comunidad. Un pack de la comunidad se queda donde su autor lo hospeda, normalmente en los GitHub Releases que crea [`cuilo pack publish`](/es-mx/packs/publish/): el directorio guarda solo un archivo de listado pequeño por pack, en el repositorio [`TuentyFaiv/cuilo-directory`](https://github.com/TuentyFaiv/cuilo-directory), y un índice que su CI arma a partir de ellos.
+
+## Niveles
+
+| Nivel                    | Qué significa                                                                                                                                                                                                                                                  |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Incluido**             | Viene dentro de cuilo. No necesita firma.                                                                                                                                                                                                                      |
+| **Revisado**             | El mantenedor del directorio revisó el listado, a quien lo publica y el pack, con la llave que tiene ahora, y lo nombró en `reviewed.toml`. Cada versión igual debe estar firmada con esa llave y pasar las revisiones automáticas.                          |
+| **Firmado, sin revisar** | Cada versión está firmada con la llave que fija su listado, y el listado pasó todas las revisiones automáticas, así que el CI del directorio lo integró solo. Ninguna persona miró el código.                                                                   |
+
+Revisado no es una auditoría de cada versión: las versiones siguientes firmadas con la misma llave conservan el nivel, igual que un pack en el que confías conserva su llave en [`cuilo.lock`](/es-mx/packs/signing/#qué-registra-el-lockfile). Una llave nueva baja un pack a Firmado hasta que el mantenedor lo revise otra vez.
+
+## Busca y agrega un pack
+
+```sh
+cuilo pack search svelte card
+```
+
+```text
+acme/acme-ui 1.2.0  Reviewed
+  Cards and forms for Svelte and React.
+  pieces: card, form · stacks: react, svelte · MIT
+  cuilo pack add acme/acme-ui
+```
+
+Sin palabras, `pack search` lista todos los packs; `--tier reviewed` muestra solo los revisados, y `--json` los imprime como JSON. El origen de un pack listado es `<namespace>/<name>`, que aceptan `cuilo pack add`, `cuilo add --from` y `cuilo update --from`:
+
+```sh
+cuilo add acme-ui/card UserCard --from acme/acme-ui
+cuilo pack add acme/acme-ui@1.1.0
+```
+
+cuilo lee el índice del directorio, elige la versión más nueva que no sea preliminar, o la que va después de `@`, y carga el tarball de esa versión con [las mismas revisiones que cualquier origen](/es-mx/packs/sources/). El tarball debe tener el hash que registró el directorio y estar firmado con la llave que fija el listado; esa llave es de confianza solo para ese pack, aunque tu [configuración de usuario](/es-mx/packs/signing/#llaves-de-confianza) no la liste.
+
+Qué niveles se cargan:
+
+- Los packs **revisados** siempre se cargan.
+- Los packs **firmados** necesitan `--tier signed`. En una terminal, sin `--tier`, cuilo nombra el nivel y primero pregunta `Load it?`. Sin terminal, con `--no-input` o con `--json`, los rechaza, así que los scripts y los agentes reciben packs revisados salvo que pidan otra cosa.
+- **MCP**: `add_pack` carga solo packs revisados, salvo que el agente pase `tier: "signed"`; consulta [MCP](/es-mx/agents/mcp/#herramientas).
+- Una [política del equipo](/es-mx/guides/team-policies/#solo-packs-revisados) con `packs.reviewed_only` deja todos los comandos en Revisado, diga lo que diga `--tier`.
+
+`cuilo.lock` registra el tarball y la llave listada. Los comandos siguientes verifican ese pack con la llave mientras el directorio lo liste con ella, así que un pack que el directorio quita, o que lista con otra llave, deja de cargarse:
+
+```text
+error: pack `acme-ui` was signed by the key RWSgYIJs…, but this version is not signed by a trusted key
+```
+
+cuilo guarda en su caché el índice que descarga durante una hora, y usa una copia de hasta una semana cuando no puede llegar al directorio. Cada URL de índice tiene su propia copia, así que un índice leído de `CUILO_DIRECTORY_URL` nunca ocupa el lugar del índice del directorio de la comunidad.
+
+## Lista tu pack
+
+<Steps>
+
+1. Firma tus versiones. El directorio acepta solo packs firmados: arma con `cuilo pack build --sign <key>` y publica con `cuilo pack publish`, que rechaza lo que no está firmado.
+
+2. Publica con `--list`:
+
+   ```sh
+   cuilo pack publish --list
+   ```
+
+   Después de crear la versión, cuilo abre un pull request en el directorio desde tu fork, con `gh`. Antes de preguntar `Publish this release and open the listing pull request?` muestra el archivo del listado y la rama. Un listado nuevo te nombra como mantenedor, con la `description` y la `license` del pack, tu llave y tu repositorio; un listado que ya existe conserva sus campos y recibe el tarball nuevo cuando lista tarballs. Un listado de tu repositorio no necesita pull request para las versiones siguientes: el directorio encuentra los tags nuevos solo, una vez al día.
+
+3. Espera la revisión automática. Un pull request que pasa todas las revisiones automáticas se integra solo y deja el pack como Firmado. Uno que necesita la revisión del mantenedor, como una llave nueva, lo espera.
+
+</Steps>
+
+También puedes escribir el listado a mano en un fork del directorio, en `listings/<namespace>/<name>.toml`. Sus campos están en la [referencia del listado del directorio](/es-mx/reference/directory-listing/):
+
+```toml
+#:schema https://cuilo.dev/schemas/latest/listing.schema.json
+schema_version = 1
+namespace = "acme"
+name = "acme-ui"
+description = "Cards and forms for Svelte and React."
+homepage = "https://github.com/acme/packs"
+license = "MIT"
+maintainers = ["acme-dev"]
+signer = "RWR+JpQWOsDdh5jvVZ1TNX7cY4B1DD82g6Nzhk1Jlfw8/hXu6g40gZce"
+
+[source]
+github = "acme/packs"
+# folder = "packs/ui"   # dónde está el pack en el repositorio, que define sus tags
+```
+
+- `namespace` es el usuario u organización de GitHub que publica el pack, en minúsculas, y `name` es el nombre del pack en `pack.toml`. Dos listados no pueden usar el mismo nombre de pack, y ninguno puede usar `ui` ni `backend`.
+- `source.github` lee cada tag de versión del repositorio, con los nombres que les da `cuilo pack publish` (`v1.2.0`, o `ui/v1.2.0` para `packs/ui`), y carga el tarball y el `.minisig` de la versión de ese tag. En su lugar, `source.tarballs` lista tarballs `https://`, uno por versión, cada uno con su firma en la misma URL más `.minisig`.
+- Los datos derivados, como las piezas, los stacks y las versiones, salen de los packs mismos y nunca del listado.
+- El texto es plano: a lo más 300 caracteres, sin caracteres de control ni invisibles, y sin `<` antes de una letra, `/`, `!` o `?`, así que ningún listado puede meter marcado en cuilo.dev ni en una terminal. Lo mismo vale para las descripciones de tu `pack.toml` y tus `piece.toml`.
+
+## Cómo se verifica un listado
+
+El CI del directorio ejecuta una versión fija de cuilo, `cuilo directory check`, en cada pull request. Por cada listado que el pull request agrega o cambia:
+
+- lee el listado y rechaza uno inválido, en otro lugar o con texto que no es plano;
+- descarga cada versión y verifica su firma con la llave listada, y con ninguna otra;
+- carga cada versión como pack, con el nombre y la licencia del listado, y revisa la más nueva como lo hace `cuilo pack build`: cada pieza se genera en cada variante con entradas de ejemplo, dentro de su `permissions.write`;
+- rechaza un nombre de pack que ya tiene otro listado o un pack oficial.
+
+Luego decide quién debe verlo:
+
+| El pull request                                                                                                                                         | Resultado                                |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| Agrega un listado, lo abre uno de sus `maintainers`, que es el dueño en GitHub del origen o miembro público de él, y el espacio de nombres es ese dueño | Se integra solo                          |
+| Cambia un listado, lo abre uno de los mantenedores que el directorio ya lista, con el mismo `signer`                                                  | Se integra solo                          |
+| Quita un listado, lo abre uno de sus mantenedores                                                                                                      | Se integra solo                          |
+| Cambia `signer`, viene de alguien más o de una rama en un repositorio que no es de su autor, tiene un origen fuera de GitHub o cambia un archivo fuera de `listings/` | Espera la revisión del mantenedor        |
+| Tiene un listado inválido, una versión que no se verifica o un nombre que ya está tomado                                                              | Falla y no se integra                    |
+
+Un pull request se integra solo únicamente desde una rama en el fork propio de su autor, o en el directorio mismo, porque quien puede hacer push a la rama podría cambiarlo después de la revisión. Además, solo se integra mientras `main` sigue en el commit que leyó la revisión: si `main` avanza durante la revisión, no se integra nada, y el pull request espera su siguiente revisión, que corre cuando vuelves a hacer push, o al mantenedor.
+
+Después de integrar, el CI del directorio arma `index.json` con `cuilo directory index`, lo publica en la rama `index` del repositorio y vuelve a construir cuilo.dev, que muestra el índice en ese commit. El README y el SECURITY del repositorio explican los workflows y su modelo de amenazas.
+
+Para ver lo que dirá el CI, ejecuta la revisión en una copia de tu fork: `cuilo directory check listings/acme/acme-ui.toml`. `cuilo directory` no aparece en `cuilo --help`, porque es para el CI del directorio.

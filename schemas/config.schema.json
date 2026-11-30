@@ -59,7 +59,7 @@
               "type": "null"
             }
           ],
-          "description": "Stylesheet that items' CSS variables go into, e.g. `src/app/globals.css`."
+          "description": "Stylesheet that items' CSS, CSS variables and Tailwind config go into, e.g. `src/app/globals.css`; when unset,\nthe `tailwind.css` of `components.json`, else the CSS file nearest the root that loads Tailwind."
         },
         "namespaces": {
           "additionalProperties": {
@@ -136,7 +136,7 @@
       "additionalProperties": {
         "type": "string"
       },
-      "description": "Pack namespaces, e.g. `\"@acme\": \"gh:acme/packs@v1.2.0\"`, so `@acme/ui` names a pack in it.",
+      "description": "Pack namespaces, e.g. `\"@acme\": \"gh:acme/packs@v1.2.0\"`, so `@acme/ui` names a pack in it. `@*` in place of\nthe tag of a `gh:` or `git:` repository, as in `\"gh:acme/packs@*\"`, lets cuilo choose among its version tags,\nand `@acme/ui@v1.3.0` names one of them; packs from such a namespace must be signed by a key you trust.",
       "type": "object"
     },
     "stack": {

@@ -28,6 +28,8 @@ default = ["remote"]
 remote = ["dep:rustls", "dep:rustls-native-certs", "dep:ureq"]
 
 [dev-dependencies]
+# Signs packs in tests, as `cuilo pack build --sign` does.
+minisign.workspace = true
 tempfile.workspace = true
 
 [lints]

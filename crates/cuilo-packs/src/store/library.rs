@@ -70,6 +70,10 @@ impl PackProvider for Library {
 	fn pack(&self, name: &Name, version: &Version) -> Option<&Pack> {
 		self.packs.as_slice().pack(name, version)
 	}
+
+	fn newest(&self, name: &Name) -> Option<&Pack> {
+		self.get(name.as_str())
+	}
 }
 
 #[cfg(test)]

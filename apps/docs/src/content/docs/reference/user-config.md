@@ -9,7 +9,7 @@ editUrl: false
 
 The user's own config, outside every project: `<config dir>/cuilo/config.toml`.
 
-Editors can complete and check this file with its JSON Schema, [`user-config.schema.json`](https://github.com/TuentyFaiv/cuilo/blob/main/schemas/user-config.schema.json).
+Editors can complete and check this file with its JSON Schema, [`user-config.schema.json`](https://cuilo.dev/schemas/v2.0.0-alpha.2/user-config.schema.json). Point editors at it with a first line `#:schema https://cuilo.dev/schemas/v2.0.0-alpha.2/user-config.schema.json`, which Taplo (Even Better TOML) and Tombi read. Other versions are listed in [JSON Schemas](/reference/schemas/).
 
 ## Fields
 
@@ -71,6 +71,15 @@ Program and arguments.
 
 Trusted signing keys, and whether packs must be signed.
 
+#### `signing.attestations`
+
+**Type:** `boolean` · optional
+
+Require a GitHub attestation from its repository for every pack but official ones, as `--require-attestation`
+does: cuilo checks the attestation of a pack's release tarball with `gh attestation verify` before it uses it,
+loads a `gh:` source from the release tarball of its tag, and refuses packs from folders, `git:`, registry items
+and tarballs outside GitHub releases. Default `false`.
+
 #### `signing.keys`
 
 **Type:** `map of string` · optional
@@ -103,6 +112,8 @@ When cuilo may run a project's own formatters and linters on the files it genera
 
 Default `ask`.
 
+One of `ask`, `always`, `never`.
+
 Default: `"ask"`.
 
 ### `updates`
@@ -110,6 +121,8 @@ Default: `"ask"`.
 **Type:** `string` · optional
 
 What cuilo does about new releases, which it looks for at most once a day in a terminal: `auto`, `notify` or `off`; `CUILO_UPDATES` overrides it. Default `auto`.
+
+One of `auto`, `notify`, `off`.
 
 Default: `"auto"`.
 

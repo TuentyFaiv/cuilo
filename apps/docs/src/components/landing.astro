@@ -4,7 +4,7 @@ import type { LucideName } from "./lucide-icons";
 import "../styles/landing.css";
 
 import { localized, ui } from "../i18n/ui";
-import { comparePieces, describe, PACKS, packNamed, packStacks, pieceStacks } from "../packs";
+import { comparePieces, describe, isBuiltIn, PACKS, packNamed, packStacks, pieceStacks } from "../packs";
 import { addCommand } from "../pieces";
 import { compareStacks } from "../stack-priority";
 import FinderOption from "./finder-option.astro";
@@ -26,8 +26,10 @@ const pieceIcons: Record<string, LucideName> = {
 	"ui/molecule": "component",
 	"ui/organism": "layout-template",
 };
-/** Every official piece, those for the stacks with first support first, so the finder starts on one of them. */
-const pieces = PACKS.flatMap((pack) => pack.pieces.map((piece) => ({ pack, piece })))
+/** Every official piece, those for the stacks with first support first, so the finder starts on one of them. The
+ * community's pieces are on the directory, under their tier. */
+const pieces = PACKS.filter(isBuiltIn)
+	.flatMap((pack) => pack.pieces.map((piece) => ({ pack, piece })))
 	.sort((a, b) => comparePieces(a.piece, b.piece))
 	.map(({ pack, piece }) => {
 		const path = `${pack.name}/${piece.name}`;

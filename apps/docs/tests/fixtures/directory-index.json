@@ -1,0 +1,135 @@
+{
+	"schema_version": 1,
+	"repository": "TuentyFaiv/cuilo-directory",
+	"commit": "0123456789abcdef0123456789abcdef01234567",
+	"packs": [
+		{
+			"id": "acme/acme-ui",
+			"namespace": "acme",
+			"name": "acme-ui",
+			"tier": "reviewed",
+			"description": "Cards and forms for Svelte and React.",
+			"translations": {
+				"es-mx": {
+					"description": "Tarjetas y formularios para Svelte y React."
+				}
+			},
+			"homepage": "https://github.com/acme/packs",
+			"license": "MIT",
+			"maintainers": ["acme-dev"],
+			"source": {
+				"github": "acme/packs"
+			},
+			"signer": {
+				"key": "RWRoNVPtXUMWT93TXAEzSgMQZZO8ItvIHAOjovCmL8xjnEh0Jbz/QIcL",
+				"id": "4F16435DED533568"
+			},
+			"kinds": ["ui"],
+			"stacks": ["react", "svelte"],
+			"permissions": {
+				"write": ["src/**"],
+				"dependencies": false
+			},
+			"versions": [
+				{
+					"version": "1.2.0",
+					"source": "https://github.com/acme/packs/releases/download/v1.2.0/acme-ui-1.2.0.tar.gz",
+					"digest": "sha256:78bc34d94a9b0207331fe92275cbfa9895eaf5d88425e6bb961af16ccc3a27e6"
+				},
+				{
+					"version": "1.1.0",
+					"source": "https://github.com/acme/packs/releases/download/v1.1.0/acme-ui-1.1.0.tar.gz",
+					"digest": "sha256:e3fd9e70b7475cc951ce9406bee9fa78371ba802643d27aebf21558387e0bc92"
+				}
+			],
+			"pieces": [
+				{
+					"name": "card",
+					"kind": "piece",
+					"description": "A card with a title, a body and actions.",
+					"translations": {
+						"es-mx": {
+							"description": "Una tarjeta con título, cuerpo y acciones."
+						}
+					},
+					"inputs": [
+						{
+							"name": "name",
+							"type": "string",
+							"description": "Component name, e.g. `user-card`.",
+							"required": true,
+							"variants": []
+						},
+						{
+							"name": "tests",
+							"type": "bool",
+							"description": "Add a test file.",
+							"default": true,
+							"required": false,
+							"variants": []
+						}
+					],
+					"variants": ["svelte", "react"],
+					"needs": [],
+					"dependencies": []
+				}
+			]
+		},
+		{
+			"id": "beta/beta-forms",
+			"namespace": "beta",
+			"name": "beta-forms",
+			"tier": "signed",
+			"description": "Form fields with validation for Vue.",
+			"license": "Apache-2.0",
+			"maintainers": ["beta"],
+			"source": {
+				"tarballs": ["https://packs.beta.dev/beta-forms-0.3.0.tar.gz"]
+			},
+			"signer": {
+				"key": "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3",
+				"id": "E7620F1842B4E81F"
+			},
+			"kinds": ["ui"],
+			"stacks": ["vue"],
+			"permissions": {
+				"write": ["src/components/**"],
+				"dependencies": true
+			},
+			"versions": [
+				{
+					"version": "0.3.0",
+					"source": "https://packs.beta.dev/beta-forms-0.3.0.tar.gz",
+					"digest": "sha256:d049e729a32504346cf9098130c0a53e8386bab2193fd3c25a765dedc6a44f60"
+				}
+			],
+			"pieces": [
+				{
+					"name": "field",
+					"kind": "piece",
+					"description": "A labelled field with an error message.",
+					"inputs": [
+						{
+							"name": "name",
+							"type": "string",
+							"description": "Field name, e.g. `email-field`.",
+							"required": true,
+							"variants": []
+						}
+					],
+					"variants": ["vue"],
+					"needs": [],
+					"dependencies": [
+						{
+							"ecosystem": "npm",
+							"name": "zod",
+							"version": "^4.1",
+							"dev": false,
+							"variants": []
+						}
+					]
+				}
+			]
+		}
+	]
+}

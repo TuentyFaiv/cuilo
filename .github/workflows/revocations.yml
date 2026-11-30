@@ -1,0 +1,133 @@
+name: Revocations
+
+# Signs crates/cuilo-packs/revoked-keys.txt, the minisign keys the cuilo project revokes, with the release key and
+# publishes it with its signature at dl.cuilo.dev/revoked-keys.txt, which cuilo reads at most once a day. The trusted
+# comment, `cuilo revoked-keys <serial> <YYYY-MM-DD>`, names the day it is signed. release.yml calls this workflow for
+# every release, so the list is signed again at least that often, and cuilo warns when its newest list was signed more
+# than 90 days ago. The publishing job waits for approval of the `release` environment (signing key, R2 credentials),
+# runs only for `main` and release tags, checks out the run's commit, and refuses a list that goes back from the
+# published one: a lower serial, other keys under its serial, or a key it revokes left out. A release signs whichever
+# of its own list and the published one is newer, so a release from an older commit signs the published list again.
+on:
+  push:
+    branches: [main]
+    paths: ["crates/cuilo-packs/revoked-keys.txt"]
+  workflow_dispatch:
+  workflow_call:
+
+permissions: {}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Check the list
+    runs-on: ubuntu-latest
+    concurrency:
+      group: revocation-check-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Install pinned toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - name: Read it as cuilo does
+        run: cargo xtask revocation-comment crates/cuilo-packs/revoked-keys.txt
+
+  publish:
+    name: Sign and upload to Cloudflare R2
+    needs: check
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    environment: release
+    # One upload at a time, from this workflow or a release, so none goes back from another.
+    concurrency:
+      group: revocation-list
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Install pinned toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - name: Read the published list
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+        run: |
+          endpoint="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
+          published="$RUNNER_TEMP/published.txt"
+          # An empty file stands for none, before the first upload.
+          if ! aws s3api --endpoint-url "$endpoint" get-object --bucket "$R2_BUCKET" --key revoked-keys.txt "$published" > /dev/null 2>&1; then
+            : > "$published"
+          fi
+      - name: Choose the list and its trusted comment
+        id: list
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          mkdir dist
+          list=crates/cuilo-packs/revoked-keys.txt
+          if [ "$REF_TYPE" = tag ]; then
+            list="$(cargo xtask revocation-newest "$list" "$RUNNER_TEMP/published.txt")"
+          fi
+          cp "$list" dist/revoked-keys.txt
+          # Read as cuilo reads it, refused when it goes back from the published list, and dated today.
+          comment="$(cargo xtask revocation-comment dist/revoked-keys.txt "$RUNNER_TEMP/published.txt")"
+          echo "comment=$comment" >> "$GITHUB_OUTPUT"
+      - name: Sign the list
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          COMMENT: ${{ steps.list.outputs.comment }}
+        run: |
+          sudo apt-get update && sudo apt-get install --yes minisign
+          key="$RUNNER_TEMP/release.key"
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf '%s\n' "$MINISIGN_SECRET_KEY" > "$key")
+          public="$(cat crates/cuilo/release-key.pub)"
+          # The trusted comment binds the signature to the list, its serial and the day, as cuilo checks.
+          minisign -S -s "$key" -m dist/revoked-keys.txt -t "$COMMENT"
+          [ "$(minisign -V -Q -P "$public" -m dist/revoked-keys.txt)" = "$COMMENT" ]
+      - name: Upload the list and its signature
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          COMMENT: ${{ steps.list.outputs.comment }}
+        run: |
+          endpoint="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
+          put() {
+            aws s3api --endpoint-url "$endpoint" put-object --bucket "$R2_BUCKET" --key "$1" --body "$2" \
+              --content-type "text/plain; charset=utf-8" --cache-control "no-cache" > /dev/null
+          }
+          # Not cached by the CDN, so the list and its signature are always read as a pair.
+          put revoked-keys.txt dist/revoked-keys.txt
+          put revoked-keys.txt.minisig dist/revoked-keys.txt.minisig
+          echo "Published the revocation list: $COMMENT"
+      - name: Check what the download host serves, as cuilo does
+        env:
+          COMMENT: ${{ steps.list.outputs.comment }}
+        run: |
+          url="$(cargo xtask download-url)"
+          curl --proto '=https' --tlsv1.2 -fsS "$url/revoked-keys.txt" -o "$RUNNER_TEMP/served"
+          curl --proto '=https' --tlsv1.2 -fsS "$url/revoked-keys.txt.minisig" -o "$RUNNER_TEMP/served.minisig"
+          cmp "$RUNNER_TEMP/served" dist/revoked-keys.txt
+          comment="$(minisign -V -Q -P "$(cat crates/cuilo/release-key.pub)" -m "$RUNNER_TEMP/served" -x "$RUNNER_TEMP/served.minisig")"
+          [ "$comment" = "$COMMENT" ]

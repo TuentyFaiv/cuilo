@@ -90,8 +90,9 @@ const english = {
 	directoryClear: "Clear filters",
 	directoryCopyAdd: "Copy cuilo add",
 	directoryCopyPackAdd: "Copy pack add",
-	directoryCommunity:
-		"The community directory opens with the first release: anyone will be able to list a pack they host, as Reviewed or Signed.",
+	directoryCommunity: "Community packs come from {repository} at commit {commit}.",
+	directoryCommunityEmpty: "No community pack is listed yet.",
+	directoryListYours: "List your pack",
 	pieces: "pieces",
 	stacks: "stacks",
 	piece: "piece",
@@ -101,6 +102,8 @@ const english = {
 	packVersions: "Versions",
 	packInstall: "Add this pack's first piece",
 	packDefault: "default",
+	packDefaultPlural: "the plural of {input} by default",
+	packOnlyFor: "only for",
 	packNoInputs: "No inputs.",
 	packStacksLead:
 		"The pieces each stack gets. cuilo picks the variant that fits your project; --variant picks another.",
@@ -114,6 +117,12 @@ const english = {
 	packVersionsNote:
 		"Earlier versions are not listed yet. The changelog says what each cuilo release changed, the built-in packs included.",
 	packChangelog: "Read the changelog",
+	packVersionsListed:
+		"Every version is signed by the key its listing pins, and the directory verified it. cuilo.lock pins the one you add.",
+	packHomepage: "Homepage",
+	packMaintainers: "Maintainers",
+	packSignedBy: "key {id}",
+	packListedAt: "Listed at",
 	packDetails: "Details",
 	packSource: "Source",
 	packVersion: "Version",
@@ -228,8 +237,9 @@ const spanish: UiStrings = {
 	directoryClear: "Quitar filtros",
 	directoryCopyAdd: "Copiar cuilo add",
 	directoryCopyPackAdd: "Copiar pack add",
-	directoryCommunity:
-		"El directorio de la comunidad abre con la primera versión: cualquiera podrá listar un pack que hospede, como Revisado o Firmado.",
+	directoryCommunity: "Los packs de la comunidad vienen de {repository} en el commit {commit}.",
+	directoryCommunityEmpty: "Todavía no hay packs de la comunidad en el directorio.",
+	directoryListYours: "Lista tu pack",
 	pieces: "piezas",
 	stacks: "stacks",
 	piece: "pieza",
@@ -239,6 +249,8 @@ const spanish: UiStrings = {
 	packVersions: "Versiones",
 	packInstall: "Agrega la primera pieza de este pack",
 	packDefault: "por defecto",
+	packDefaultPlural: "el plural de {input} por defecto",
+	packOnlyFor: "solo para",
 	packNoInputs: "Sin entradas.",
 	packStacksLead:
 		"Las piezas que recibe cada stack. cuilo elige la variante que encaja con tu proyecto; --variant elige otra.",
@@ -252,6 +264,12 @@ const spanish: UiStrings = {
 	packVersionsNote:
 		"Todavía no se listan versiones anteriores. Los cambios dicen qué trajo cada versión de cuilo, incluidos los packs que vienen dentro.",
 	packChangelog: "Leer los cambios",
+	packVersionsListed:
+		"Cada versión está firmada con la llave que fija su listado, y el directorio la verificó. cuilo.lock fija la que agregas.",
+	packHomepage: "Sitio",
+	packMaintainers: "Mantenedores",
+	packSignedBy: "llave {id}",
+	packListedAt: "Listado en",
 	packDetails: "Detalles",
 	packSource: "Origen",
 	packVersion: "Versión",

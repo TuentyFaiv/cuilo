@@ -78,6 +78,9 @@ fn redirect(from: &str, location: &str) -> Option<String> {
 	None
 }
 
+/// How [`FetchError::reason`] starts when the server answered with an error status.
+const STATUS_REASON: &str = "the server answered HTTP ";
+
 /// Why a download failed.
 #[derive(Debug, thiserror::Error)]
 #[error("could not download `{url}`: {reason}")]
@@ -86,6 +89,14 @@ pub struct FetchError {
 	pub url: String,
 	/// What went wrong.
 	pub reason: String,
+}
+
+impl FetchError {
+	/// The HTTP status the server answered with, e.g. `404`, when it answered with an error.
+	#[must_use]
+	pub fn status(&self) -> Option<u16> {
+		self.reason.strip_prefix(STATUS_REASON)?.parse().ok()
+	}
 }
 
 /// Refuses every download, for offline use and builds without the `remote` feature.
@@ -115,7 +126,7 @@ mod https {
 	use ureq::Agent;
 	use ureq::tls::{Certificate, RootCerts, TlsConfig, TlsProvider};
 
-	use super::{Fetch, FetchError, Header, MAX_DOWNLOAD, MAX_REDIRECTS, host, redirect};
+	use super::{Fetch, FetchError, Header, MAX_DOWNLOAD, MAX_REDIRECTS, STATUS_REASON, host, redirect};
 
 	const TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -181,7 +192,7 @@ mod https {
 				let status = reply.status().as_u16();
 				if !(300..400).contains(&status) {
 					if status >= 400 {
-						return Err(error(format!("the server answered HTTP {status}")));
+						return Err(error(format!("{STATUS_REASON}{status}")));
 					}
 					response = Some(reply);
 					break;
@@ -235,6 +246,19 @@ mod tests {
 		);
 		assert_eq!(redirect("https://a.com/", "http://a.com/"), None);
 		assert_eq!(redirect("https://a.com/", "//evil.com/"), None);
+	}
+
+	#[test]
+	fn status_should_read_the_code_of_an_error_answer_only() {
+		let error = |reason: &str| FetchError {
+			url: "https://api.github.com/".to_owned(),
+			reason: reason.to_owned(),
+		};
+
+		assert_eq!(error("the server answered HTTP 429").status(), Some(429));
+		assert_eq!(error("the server answered HTTP 404").status(), Some(404));
+		assert_eq!(error("timed out").status(), None);
+		assert_eq!(error("the server answered HTTP 4x").status(), None);
 	}
 
 	#[test]

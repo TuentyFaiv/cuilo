@@ -52,7 +52,7 @@ cuilo trust
 Trusted. cuilo will run Prettier on the files it generates here.
 ```
 
-`--no-input`, `--json` and MCP sessions never ask, so they rely on `cuilo trust`. The same trust lets [`--verify`](/guides/verify/) run the project's checks.
+`--no-input`, `--json` and MCP sessions never ask, so they rely on `cuilo trust`. The same trust lets [`--verify`](/guides/verify/) run the project's checks, and [`--install`](/guides/dependencies/#choose-without-a-prompt) run its package managers.
 
 cuilo keeps the answers in `trusted-projects.toml`, next to your [user config](/reference/user-config/): in `$CUILO_CONFIG_DIR`, else `$XDG_CONFIG_HOME/cuilo` or `~/.config/cuilo`, or `%APPDATA%\cuilo` on Windows. Projects are listed by their full path, so a project moved to another folder is asked about again.
 

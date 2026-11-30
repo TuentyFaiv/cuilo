@@ -9,7 +9,7 @@ editUrl: false
 
 `cuilo.lock`: what cuilo generated, so updates can merge with local edits; commit it.
 
-Editors can complete and check this file with its JSON Schema, [`lock.schema.json`](https://github.com/TuentyFaiv/cuilo/blob/main/schemas/lock.schema.json).
+Editors can complete and check this file with its JSON Schema, [`lock.schema.json`](https://cuilo.dev/schemas/v2.0.0-alpha.2/lock.schema.json). cuilo rewrites this file on every change, so it carries no `#:schema` line; tools that check it can load the schema from that URL. Other versions are listed in [JSON Schemas](/reference/schemas/).
 
 ## Fields
 
@@ -47,7 +47,7 @@ Stable id, derived from pack, piece and inputs.
 
 **Type:** `map of boolean or number or string` · optional
 
-Resolved input values.
+Input values, defaults included, of the inputs that apply to `variant`; the piece's other inputs are left out.
 
 #### `instance[].pack`
 
@@ -65,7 +65,7 @@ Version of that pack it was generated with.
 
 **Type:** `array of object` · optional
 
-Regions the piece inserted into existing files.
+Regions the piece inserted into existing files, and the text there it relies on.
 
 ##### `instance[].patch[].file`
 
@@ -75,9 +75,28 @@ Project-relative path of the edited file.
 
 ##### `instance[].patch[].inserted`
 
+**Type:** `object` · optional
+
+Where the patch inserted the text; absent when the file already had it, so removing or updating the piece
+leaves it.
+
+###### `instance[].patch[].inserted.after`
+
 **Type:** `string` · required
 
-Hash of the inserted text.
+Hash of the two lines after the region, from it.
+
+###### `instance[].patch[].inserted.before`
+
+**Type:** `string` · required
+
+Hash of the two lines before the region, up to it.
+
+##### `instance[].patch[].region`
+
+**Type:** `string` · required
+
+Hash of the text.
 
 #### `instance[].piece`
 
@@ -116,19 +135,54 @@ Whether cuilo applied the patches of the piece's wiring steps, which updates the
 
 **Type:** `array of object` · optional
 
-Packs the project uses, pinned by content hash.
+Packs the project uses, pinned by content hash: those it generated pieces from, and the packs they require.
+
+#### `pack[].attested`
+
+**Type:** `string` · optional
+
+GitHub repository, `owner/name`, whose attestation of the release tarball cuilo verified with `gh`, e.g.
+`acme/packs`; this version loads again only from an attested release tarball, and later versions need an
+attestation from the same repository.
 
 #### `pack[].digest`
 
 **Type:** `string` · required
 
-SHA-256 of every file in the pack; a different hash for the same version is refused.
+SHA-256 of every file in the pack, or of the registry items it was built from; a different hash for the same
+version is refused.
 
 #### `pack[].name`
 
 **Type:** `string` · required
 
 Name from its `pack.toml`.
+
+#### `pack[].requires`
+
+**Type:** `array of object` · optional
+
+The packs its `[requires]` names, each with the versions it accepts and the pack it resolved to, whose own
+record holds the version, digest and signer. A pack the project has no pieces from stays only while a pack
+requires it.
+
+##### `pack[].requires[].name`
+
+**Type:** `string` · required
+
+Name of the pack it resolved to.
+
+##### `pack[].requires[].range`
+
+**Type:** `string` · required
+
+The versions it accepts, e.g. `^1.2`; updates keep the pack within it.
+
+##### `pack[].requires[].source`
+
+**Type:** `string` · required
+
+As the requiring pack's `[requires]` names it, e.g. `@acme/base` or `official:ui`.
 
 #### `pack[].signer`
 

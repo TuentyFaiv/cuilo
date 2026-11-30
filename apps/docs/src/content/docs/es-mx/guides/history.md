@@ -29,7 +29,7 @@ before = "sha256:02406feece435d3a980369d5c9da74b96f84fe3af9a628efd7aa16b82de7dd9
 after = "sha256:2264dd961c2677f19322a5195974cadc59297f8e1a063702354592b2473eef8f"
 ```
 
-Si falta `before`, el archivo no existía, y si falta `after`, la transacción lo borró. Una transacción que creó carpetas las lista en `created_dirs`. El contenido detrás de cada hash se guarda en `.cuilo/objects/`, que también conserva los originales con los que se fusionan las [actualizaciones](/es-mx/guides/updates/).
+Si falta `before`, el archivo no existía, y si falta `after`, la transacción lo borró. Una transacción que creó carpetas las lista en `created_dirs`, y una que borró el último archivo de una carpeta, como puede hacerlo [`cuilo remove`](/es-mx/guides/packs-and-pieces/#quita-una-pieza), también quita la carpeta; deshacer la devuelve con el archivo. Una carpeta que cuilo no puede quitar se queda, y el borrado igual queda en el registro, así que deshacer igual devuelve el archivo. El contenido detrás de cada hash se guarda en `.cuilo/objects/`, que también conserva los originales con los que se fusionan las [actualizaciones](/es-mx/guides/updates/).
 
 `.cuilo/` tiene su propio `.gitignore`, así que Git la ignora. El historial es local a tu copia del proyecto. Puedes borrar la carpeta sin problema, pero pierdes la opción de deshacer, y las actualizaciones tienen que reconstruir los originales desde la versión anterior del pack.
 

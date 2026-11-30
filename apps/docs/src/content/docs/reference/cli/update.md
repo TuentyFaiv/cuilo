@@ -28,7 +28,9 @@ cuilo update [OPTIONS] <PACK>
 
 | Option | Description |
 | --- | --- |
-| `--from <SOURCE>` | Load the new version from this source. |
+| `--from <SOURCE>` | Load the new version from this source, e.g. `acme/acme-ui` from the community directory. |
+| `--tier <TIER>` | For a pack from the community directory, the lowest tier to load: `reviewed`, or `signed` to also load packs no one reviewed. Default: `reviewed`; in a terminal, cuilo asks before loading a Signed pack. One of `reviewed`, `signed`. |
+| `--require-attestation` | Refuse every pack but official ones unless it comes from a release tarball of a GitHub repository with a GitHub attestation from that repository, which cuilo checks with `gh attestation verify`; a `gh:` source loads the release tarball of its tag. A team policy's `packs.attestations` and `signing.attestations` in the user config require the same. |
 | `--on-conflict <ON_CONFLICT>` | What to do where your edits and the new version change the same lines. One of `refuse`, `markers`, `ours`, `theirs`. Default: `refuse`. |
 | `--no-migrate` | Do not run the pack's migrations. |
 | `--dry-run` | Only show the plan. |
@@ -37,7 +39,7 @@ cuilo update [OPTIONS] <PACK>
 | `--diff` | Show diffs of changed files. |
 | `--force` | Replace existing files that differ. |
 | `--verify` | Before applying, run the project's checks on a throwaway copy with the plan applied; apply only when none fails because of the plan. Code from the pack can run there, so the checks start only after you see the plan and agree, or with --yes. |
-| `--install` | After applying, add the packages the plan lists with the project's package manager. |
+| `--install` | After applying, add the packages the plan lists with the project's package manager; only in a trusted project, since package managers can run the project's own code. |
 | `--no-install` | Never offer to add the packages the plan lists. |
 
 ## Global options

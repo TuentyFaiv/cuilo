@@ -52,6 +52,7 @@ fn text(value: &str) -> Value {
 fn request<'a>(pack: &'a Pack, piece: &'a str, inputs: &'a Values) -> PieceRequest<'a> {
 	PieceRequest {
 		pack,
+		required: &[],
 		piece,
 		inputs,
 		variant: None,

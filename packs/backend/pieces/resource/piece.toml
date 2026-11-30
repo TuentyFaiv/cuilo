@@ -11,8 +11,10 @@ example = "ExampleItem"
 
 [inputs.plural]
 type = "string"
-description = "Plural name for routes, tables and folders, e.g. `blog-posts`."
+description = "Plural name for routes, tables and folders, e.g. `blog-posts`; by default, the plural of `name`."
+prompt = "Plural name for routes, tables and folders"
 example = "ExampleItems"
+default = { from = "name", transform = "plural" }
 
 [inputs.tests]
 type = "bool"
@@ -25,15 +27,39 @@ type = "string"
 description = "Go module path from `go.mod`."
 example = "example.com/app"
 default = "example.com/app"
+variants = ["chi", "echo", "echo-v5"]
 
 [translations.es-mx]
 description = "Un recurso REST por capas: modelo, repositorio, servicio, rutas y pruebas; agrega la pieza `error` si falta."
 
 [translations.es-mx.inputs]
 name = "Nombre en singular, p. ej. `blog-post`."
-plural = "Nombre en plural para rutas, tablas y carpetas, p. ej. `blog-posts`."
+plural = "Nombre en plural para rutas, tablas y carpetas, p. ej. `blog-posts`; por defecto, el plural de `name`."
 tests = "Agrega pruebas; se activa por defecto cuando el proyecto puede correrlas."
 module = "Ruta del módulo de Go, tomada de `go.mod`."
+
+[translations.es-mx.steps]
+add-the-prisma-client = "Agrega el cliente de Prisma que importa el repositorio con `cuilo add backend/database`, a menos que `src/shared/database.ts` ya lo exporte."
+add-the-prisma-model = "Agrega `model ExampleItem` a `schema.prisma` con `id String @id @default(uuid())`, `name String`, `createdAt DateTime @default(now())` y `updatedAt DateTime @updatedAt`, y luego corre `prisma migrate dev --name add-example-items` y `prisma generate`."
+create-the-drizzle-table = "Crea la tabla `example_items` con `drizzle-kit generate` y luego `drizzle-kit migrate`."
+mount-hono = "Monta las rutas en el archivo que crea tu app de Hono, con `app.route(\"/example-items\", exampleItemRoutes(new ExampleItemService(new InMemoryExampleItemRepository())))`."
+mount-hono-drizzle = "Monta las rutas en el archivo que crea tu app de Hono, con `app.route(\"/example-items\", exampleItemRoutes(new ExampleItemService(new DrizzleExampleItemRepository(db))))`, donde `db` es tu base de datos de Drizzle, como la que `cuilo add backend/database` escribe en `src/shared/database.ts`."
+mount-hono-prisma = "Monta las rutas en el archivo que crea tu app de Hono, con `app.route(\"/example-items\", exampleItemRoutes(new ExampleItemService(new PrismaExampleItemRepository(prisma))))`, donde `prisma` es el cliente de `src/shared/database.ts`."
+mount-express = "Monta las rutas después de `app.use(express.json())` con `app.use(\"/example-items\", exampleItemRoutes(new ExampleItemService(new InMemoryExampleItemRepository())))`."
+mount-express-drizzle = "Monta las rutas después de `app.use(express.json())` con `app.use(\"/example-items\", exampleItemRoutes(new ExampleItemService(new DrizzleExampleItemRepository(db))))`, donde `db` es tu base de datos de Drizzle, como la que `cuilo add backend/database` escribe en `src/shared/database.ts`."
+mount-express-prisma = "Monta las rutas después de `app.use(express.json())` con `app.use(\"/example-items\", exampleItemRoutes(new ExampleItemService(new PrismaExampleItemRepository(prisma))))`, donde `prisma` es el cliente de `src/shared/database.ts`."
+declare-module = "Declara el módulo con `mod example_items;` en `src/main.rs`."
+nest-axum = "Anida las rutas antes de las capas de tu router con `.nest(\"/example-items\", example_items::routes(Arc::new(ExampleItemService::new(InMemoryExampleItemRepository::default()))))`, importándolas de `example_items`."
+create-the-sqlx-table = "Crea la tabla `example_items` con `sqlx migrate add create_example_items`, escribiendo `CREATE TABLE example_items (id uuid PRIMARY KEY, name text NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL)`, y luego aplícala con `sqlx migrate run`."
+nest-axum-sqlx = "Anida las rutas antes de las capas de tu router con `.nest(\"/example-items\", example_items::routes(Arc::new(ExampleItemService::new(PgExampleItemRepository::new(pool)))))`, importándolas de `example_items`, donde `pool` es tu `PgPool`, como el que devuelve `database::connect()` de `cuilo add backend/database`."
+include-fastapi = "Incluye las rutas en `app/main.py` con `app.include_router(example_items_router)`, importando `router as example_items_router` de `app.example_items.router`."
+add-the-sqlalchemy-database = "Agrega el `app/database.py` que importan las tablas y las dependencias con `cuilo add backend/database`, a menos que el proyecto ya lo tenga."
+create-the-sqlalchemy-table = "Crea la tabla `example_items`, p. ej. con una migración de Alembic generada a partir de `Base.metadata`."
+create-the-gorm-table = "Crea la tabla `example_items`, p. ej. con `db.AutoMigrate(&exampleitems.ExampleItem{})`."
+mount-chi = "Monta las rutas con `r.Mount(\"/example-items\", exampleitems.NewHandler(exampleitems.NewService(exampleitems.NewMemoryRepository())).Routes())`, importando `example.com/app/internal/exampleitems`."
+mount-chi-gorm = "Monta las rutas con `r.Mount(\"/example-items\", exampleitems.NewHandler(exampleitems.NewService(exampleitems.NewGormRepository(db))).Routes())`, importando `example.com/app/internal/exampleitems`, donde `db` es tu `*gorm.DB`, como el que devuelve `database.Open()` de `cuilo add backend/database`."
+register-echo = "Registra las rutas con `exampleitems.NewHandler(exampleitems.NewService(exampleitems.NewMemoryRepository())).Register(e.Group(\"/example-items\"))`, importando `example.com/app/internal/exampleitems`."
+register-echo-gorm = "Registra las rutas con `exampleitems.NewHandler(exampleitems.NewService(exampleitems.NewGormRepository(db))).Register(e.Group(\"/example-items\"))`, importando `example.com/app/internal/exampleitems`, donde `db` es tu `*gorm.DB`, como el que devuelve `database.Open()` de `cuilo add backend/database`."
 
 [[variants]]
 name = "hono"
@@ -122,21 +148,25 @@ path = "handler_test.go"
 when = "tests"
 
 [[steps]]
+id = "add-the-prisma-client"
 text = "Add the Prisma client the repository imports with `cuilo add backend/database`, unless `src/shared/database.ts` already exports it."
 variants = ["hono", "express"]
 when = "stack.prisma"
 
 [[steps]]
+id = "add-the-prisma-model"
 text = "Add `model ExampleItem` to `schema.prisma` with `id String @id @default(uuid())`, `name String`, `createdAt DateTime @default(now())` and `updatedAt DateTime @updatedAt`, then run `prisma migrate dev --name add-example-items` and `prisma generate`."
 variants = ["hono", "express"]
 when = "stack.prisma"
 
 [[steps]]
+id = "create-the-drizzle-table"
 text = "Create the `example_items` table with `drizzle-kit generate`, then `drizzle-kit migrate`."
 variants = ["hono", "express"]
 when = "stack.drizzle"
 
 [[steps]]
+id = "mount-hono"
 text = "Mount the routes in the file that creates your Hono app, with `app.route(\"/example-items\", exampleItemRoutes(new ExampleItemService(new InMemoryExampleItemRepository())))`."
 variants = ["hono"]
 when = "!stack.drizzle && !stack.prisma"
@@ -164,31 +194,37 @@ position = "before"
 insert = "app.route(\"/example-items\", exampleItemRoutes(new ExampleItemService(new InMemoryExampleItemRepository())));\n\n"
 
 [[steps]]
+id = "mount-hono-drizzle"
 text = "Mount the routes in the file that creates your Hono app, with `app.route(\"/example-items\", exampleItemRoutes(new ExampleItemService(new DrizzleExampleItemRepository(db))))`, where `db` is your Drizzle database, such as the one `cuilo add backend/database` writes to `src/shared/database.ts`."
 variants = ["hono"]
 when = "stack.drizzle"
 
 [[steps]]
+id = "mount-hono-prisma"
 text = "Mount the routes in the file that creates your Hono app, with `app.route(\"/example-items\", exampleItemRoutes(new ExampleItemService(new PrismaExampleItemRepository(prisma))))`, where `prisma` is the client from `src/shared/database.ts`."
 variants = ["hono"]
 when = "stack.prisma"
 
 [[steps]]
+id = "mount-express"
 text = "Mount the routes after `app.use(express.json())` with `app.use(\"/example-items\", exampleItemRoutes(new ExampleItemService(new InMemoryExampleItemRepository())))`."
 variants = ["express"]
 when = "!stack.drizzle && !stack.prisma"
 
 [[steps]]
+id = "mount-express-drizzle"
 text = "Mount the routes after `app.use(express.json())` with `app.use(\"/example-items\", exampleItemRoutes(new ExampleItemService(new DrizzleExampleItemRepository(db))))`, where `db` is your Drizzle database, such as the one `cuilo add backend/database` writes to `src/shared/database.ts`."
 variants = ["express"]
 when = "stack.drizzle"
 
 [[steps]]
+id = "mount-express-prisma"
 text = "Mount the routes after `app.use(express.json())` with `app.use(\"/example-items\", exampleItemRoutes(new ExampleItemService(new PrismaExampleItemRepository(prisma))))`, where `prisma` is the client from `src/shared/database.ts`."
 variants = ["express"]
 when = "stack.prisma"
 
 [[steps]]
+id = "declare-module"
 text = "Declare the module with `mod example_items;` in `src/main.rs`."
 variants = ["axum"]
 
@@ -200,21 +236,25 @@ position = "before"
 insert = "mod example_items;\n\n"
 
 [[steps]]
+id = "nest-axum"
 text = "Nest the routes before your router's layers with `.nest(\"/example-items\", example_items::routes(Arc::new(ExampleItemService::new(InMemoryExampleItemRepository::default()))))`, importing them from `example_items`."
 variants = ["axum"]
 when = "!stack.sqlx"
 
 [[steps]]
+id = "create-the-sqlx-table"
 text = "Create the `example_items` table with `sqlx migrate add create_example_items`, writing `CREATE TABLE example_items (id uuid PRIMARY KEY, name text NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL)`, then apply it with `sqlx migrate run`."
 variants = ["axum"]
 when = "stack.sqlx"
 
 [[steps]]
+id = "nest-axum-sqlx"
 text = "Nest the routes before your router's layers with `.nest(\"/example-items\", example_items::routes(Arc::new(ExampleItemService::new(PgExampleItemRepository::new(pool)))))`, importing them from `example_items`, where `pool` is your `PgPool`, such as the one `database::connect()` from `cuilo add backend/database` returns."
 variants = ["axum"]
 when = "stack.sqlx"
 
 [[steps]]
+id = "include-fastapi"
 text = "Include the routes in `app/main.py` with `app.include_router(example_items_router)`, importing `router as example_items_router` from `app.example_items.router`."
 variants = ["fastapi"]
 
@@ -232,36 +272,43 @@ anchor = "app = FastAPI()"
 insert = "app.include_router(example_items_router)"
 
 [[steps]]
+id = "add-the-sqlalchemy-database"
 text = "Add the `app/database.py` the tables and dependencies import with `cuilo add backend/database`, unless the project already has it."
 variants = ["fastapi"]
 when = "stack.sqlalchemy"
 
 [[steps]]
+id = "create-the-sqlalchemy-table"
 text = "Create the `example_items` table, e.g. with an Alembic migration autogenerated from `Base.metadata`."
 variants = ["fastapi"]
 when = "stack.sqlalchemy"
 
 [[steps]]
+id = "create-the-gorm-table"
 text = "Create the `example_items` table, e.g. with `db.AutoMigrate(&exampleitems.ExampleItem{})`."
 variants = ["chi", "echo", "echo-v5"]
 when = "stack.gorm"
 
 [[steps]]
+id = "mount-chi"
 text = "Mount the routes with `r.Mount(\"/example-items\", exampleitems.NewHandler(exampleitems.NewService(exampleitems.NewMemoryRepository())).Routes())`, importing `example.com/app/internal/exampleitems`."
 variants = ["chi"]
 when = "!stack.gorm"
 
 [[steps]]
+id = "mount-chi-gorm"
 text = "Mount the routes with `r.Mount(\"/example-items\", exampleitems.NewHandler(exampleitems.NewService(exampleitems.NewGormRepository(db))).Routes())`, importing `example.com/app/internal/exampleitems`, where `db` is your `*gorm.DB`, such as the one `database.Open()` from `cuilo add backend/database` returns."
 variants = ["chi"]
 when = "stack.gorm"
 
 [[steps]]
+id = "register-echo"
 text = "Register the routes with `exampleitems.NewHandler(exampleitems.NewService(exampleitems.NewMemoryRepository())).Register(e.Group(\"/example-items\"))`, importing `example.com/app/internal/exampleitems`."
 variants = ["echo", "echo-v5"]
 when = "!stack.gorm"
 
 [[steps]]
+id = "register-echo-gorm"
 text = "Register the routes with `exampleitems.NewHandler(exampleitems.NewService(exampleitems.NewGormRepository(db))).Register(e.Group(\"/example-items\"))`, importing `example.com/app/internal/exampleitems`, where `db` is your `*gorm.DB`, such as the one `database.Open()` from `cuilo add backend/database` returns."
 variants = ["echo", "echo-v5"]
 when = "stack.gorm"
@@ -275,7 +322,7 @@ variants = ["hono", "express"]
 [[dependencies]]
 ecosystem = "npm"
 name = "vitest"
-version = "^4.0"
+version = "^5.1"
 dev = true
 variants = ["hono", "express"]
 when = "tests"

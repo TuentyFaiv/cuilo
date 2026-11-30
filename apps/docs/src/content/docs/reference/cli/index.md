@@ -25,11 +25,12 @@ cuilo [OPTIONS] [COMMAND]
 | [`add`](/reference/cli/add/) | Generate a piece, e.g. `cuilo add ui/atom Button`. |
 | [`adopt`](/reference/cli/adopt/) | Take over existing code as a piece, so later updates merge into it; existing files are kept. |
 | [`update`](/reference/cli/update/) | Update everything generated from a pack, merging your edits. |
+| [`remove`](/reference/cli/remove/) | Remove a generated piece, e.g. `cuilo remove ui/atom Button`: delete its files you have not edited and take out what it inserted into other files. |
 | [`status`](/reference/cli/status/) | Show every generated file and whether it is clean, modified or missing. |
 | [`why`](/reference/cli/why/) | Explain where a line of a generated file comes from, e.g. `cuilo why src/a.ts:12`. |
 | [`log`](/reference/cli/log/) | List the transactions that can be undone. |
 | [`undo`](/reference/cli/undo/) | Undo the last transaction. |
-| [`detect`](/reference/cli/detect/) | Show the project's detected stack. |
+| [`detect`](/reference/cli/detect/) | Show the project's detected stack, one fact per line, or as JSON with `--json`. |
 | [`trust`](/reference/cli/trust/) | Let cuilo run this project's own formatters and linters, such as Biome, on generated files. |
 | [`pack`](/reference/cli/pack/) | Work with packs. |
 | [`completions`](/reference/cli/completions/) | Print a shell completion script, e.g. `cuilo completions zsh > ~/.zfunc/_cuilo`. |

@@ -31,8 +31,11 @@ More commands:
 | `cuilo add <pack/piece> [name] -i key=value --from <source>`    | Generate a piece, loading its pack from a source first                            |
 | `cuilo adopt <pack/piece> [name]`                               | Take over existing code so updates merge into it                                  |
 | `cuilo update <pack> [--from <source>] [--on-conflict markers]` | Move to a new pack version, merging your edits                                    |
+| `cuilo remove <pack/piece> [name] [--with-dependents]`          | Take a piece out: delete its unedited files, revert its patches                   |
 | `cuilo pack add <source>`                                       | Load and verify `gh:`, `git:`, `https://`, `registry:`, `./` packs                |
 | `cuilo pack capture <files…> --piece <name> --name UserCard`    | Turn project code into a piece of `packs/local`; the name needs two or more words |
+| `cuilo pack new <name>`, `cuilo pack keygen`                    | Start a pack with a sample piece; make a minisign key to sign packs               |
+| `cuilo pack build [--sign <key>]`, `cuilo pack publish`         | Check a pack and write a reproducible tarball; release it on GitHub with `gh`     |
 | `cuilo log`, `cuilo detect`, `cuilo pack show <pack>`           | History, detected stack, a pack's pieces and inputs                               |
 | `cuilo trust [--revoke]`                                        | Let this project's own formatter, linters and checks run (formatting, `--verify`) |
 | `cuilo upgrade [--check] [--version <v>]`                       | Upgrade cuilo, through the package manager that installed it, if any              |
@@ -64,9 +67,13 @@ Cargo installs a pre-release only when it is named: `cargo binstall cuilo --vers
 `CUILO_REQUIRE_SIGNATURE=1` makes the scripts refuse to install without checking the signature. Script copies update
 themselves, once a day in the background or with `cuilo upgrade`, and only when the release's `SHA256SUMS` carries a
 valid signature by the release key built into cuilo; without `--version`, they never move to an older version. For
-global installs made another way, `cuilo upgrade` runs their package manager, and the daily check prints a notice
-instead; for a project's own copy or one run through `npx`, `bunx`, `pnpm dlx` or `yarn dlx`, it prints the command
-to run instead of running anything. `updates = "notify"` or `"off"` in the user config, or `CUILO_UPDATES`, changes this, and
+global installs made another way, `cuilo upgrade` runs their package manager once it confirms the copy is in that
+manager's global folder (`npm root -g`, `pnpm root -g`, `bun pm bin -g`, `yarn global dir`, `brew --cellar`, or
+cargo's install root), and the daily check prints a notice instead; for a project's own copy, one in a folder that
+only looks global, or one run through `npx`, `bunx`, `pnpm dlx` or `yarn dlx`, it prints the command to run instead
+of running anything. The `latest` and `latest-pre` files that name the newest release aren't signed, so cuilo moves a
+copy only when GitHub's releases name the same version; when they disagree, or GitHub can't be reached, it stays where
+it is and says why. `updates = "notify"` or `"off"` in the user config, or `CUILO_UPDATES`, changes this, and
 `cuilo upgrade --check` only reports what is available. To see where a binary was built, run
 `gh attestation verify $(command -v cuilo) --repo TuentyFaiv/cuilo`.
 
@@ -98,7 +105,8 @@ tools read config files from the folders above them.
 Plans list the packages their pieces import. After applying, cuilo offers the command that adds the missing
 ones with the project's package manager, e.g. `bun add -d vitest@^4.0`, `cargo add tokio@1 --features macros`,
 `uv add 'httpx>=0.28'`, `go get …`, `dart pub add …`, `bundle add …` or `composer require …`. Packages the
-project already declares are skipped, so their versions never change. `--install` runs it without asking and
+project already declares are left out of the plan, so their versions never change; when the version `package.json` or
+`Cargo.toml` declares can't satisfy the piece's range, the plan notes it instead. `--install` runs it without asking and
 `--no-install` never offers it; otherwise, without a terminal, the command is printed to run yourself. Changes the
 package manager makes are outside cuilo's history, so `cuilo undo` doesn't revert them.
 
@@ -145,10 +153,12 @@ crates/
                      context → commands
   xtask/             repository automation (`cargo xtask <task>`), including the release files
 npm/cli/             the npm wrapper package; the platform packages are written at release time
+npm/sdk/             @cuilo/sdk, the TypeScript SDK: the community directory, pack sources and schema validation
 packs/
   ui/                official atomic UI pieces: atom, molecule, organism (web, Rust, native)
   backend/           official backend pieces: resource, error, middleware, database
-schemas/             JSON Schemas for pack.toml, piece.toml, cuilo.lock and config
+schemas/             JSON Schemas for pack.toml, piece.toml, cuilo.lock, config and cuilo.policy.toml, published per version at
+                       https://cuilo.dev/schemas/v<version>/ (apps/docs/public/schemas/)
 fixtures/stacks/     one generated project per stack that `cargo xtask verify-packs` adds the official pieces to
 apps/docs/           the cuilo.dev docs site (Astro + Starlight, English and Spanish), served as
                        static files from Cloudflare Workers
@@ -165,7 +175,7 @@ bun install            # Biome and the docs site
 cargo xtask ci         # everything CI runs: fmt, clippy, rustdoc, tests, cargo-deny, Biome
 cargo xtask fmt        # or a single step: fmt | lint | doc | test | deny | js
 cargo xtask schema     # regenerate schemas/ after changing a file format
-cargo xtask docs       # regenerate the docs site's CLI and schema reference and pack data
+cargo xtask docs       # regenerate the docs site's CLI and schema reference, published schemas and pack data
 cargo xtask verify-packs --stack svelte   # add the official pieces to real projects, run their checks
 bun run docs           # run the docs site locally; bun run docs:build builds it
 cargo run -- --help    # run the CLI
@@ -180,6 +190,9 @@ The docs site deploys through Cloudflare Workers Builds on every push to `main`;
 
 - Formatting matches `biome.json`: hard tabs, width 2, LF, 120 columns (`rustfmt.toml` mirrors it).
 - Clippy runs with warnings denied; `unwrap`, `expect`, `panic`, `todo` and `dbg!` are errors outside tests.
+- Tests never reach the network: downloads go to fakes or local files, and every test that runs the `cuilo` binary
+  sets `CUILO_TEST_REVOCATIONS_OFFLINE=1`, which only debug builds read, so the official revocation list never
+  downloads. In-process tests check signatures against the built-in revocation list only.
 - Libraries use `thiserror`; only the binary uses `anyhow`.
 - Every product name comes from `cuilo_core::brand`, so the planned rename stays a one-line change.
 
@@ -214,9 +227,10 @@ return <h2 className="my-example" />;
 ```
 
 A variant can set its own `target` (Compose writes into its `app` module), or list alternatives in order of
-preference, of which cuilo uses the first folder the project has (Compose Multiplatform takes `shared`, else the
-older `composeApp`); an empty `target` writes from the project root, for pieces that also add files under `test/`
-or `tests/`.
+preference, of which cuilo uses the first folder the project has, a Gradle module applying a plugin of the variant's
+framework first (Compose Multiplatform takes the module that applies Compose, else `shared`, else the older
+`composeApp`); an empty `target` writes from the project root, for pieces that also add files under `test/` or
+`tests/`.
 
 Templates cannot read files or the environment, or run code. A pack can only write the paths its
 `permissions.write` globs declare, never `.git/` or cuilo's own state (in any letter case, or under another name
@@ -230,6 +244,24 @@ A bool input can take its default from the project's stack, so pieces only add w
 type = "bool"
 default_when = "stack.vitest || !(stack.javascript || stack.typescript)"  # stack.<fact value>
 ```
+
+An input can apply to some variants only, and a string input can take its default from another input:
+
+```toml
+[inputs.package]
+type = "string"
+example = "com.example.app"
+default = "com.example.app"
+variants = ["compose", "compose-multiplatform"]  # asked for, checked and recorded only with these
+
+[inputs.plural]
+type = "string"
+example = "ExampleItems"
+default = { from = "name", transform = "plural" }  # blog-post → blog-posts, category → categories
+```
+
+Steps, the next steps listed after `cuilo add`, take an `id`, and `[translations.es-mx.steps]` translates them by it;
+cuilo shows them in the language `LC_ALL`, `LC_MESSAGES` or `LANG` names.
 
 A piece can build on other pieces of its pack and name the packages its code imports:
 
@@ -270,6 +302,7 @@ vars = { sidebar-border = "220 13% 91%" }
 | Registry item (`registry-item.json` format) | `registry:https://acme.dev/r/card.json`, `registry:@acme/card`                      |
 | Any git repository over SSH                 | `git:git@github.com:acme/packs.git@v1.2.0`, `git:ssh://git@host/x.git//packs/ui@v2` |
 | Namespace from the project config           | `@acme/ui`, with `"sources": { "@acme": "gh:acme/packs@v1.2.0" }`                   |
+| Namespace over a repository's version tags  | `@acme/ui`, `@acme/ui@v1.3.0`, with `"sources": { "@acme": "gh:acme/packs@*" }`     |
 
 Downloads are HTTPS only and verified against the operating system's trusted certificates. The lockfile
 records each pack's source and the SHA-256 of its files: a pinned pack loads from the cache offline, and a
@@ -293,6 +326,28 @@ download redirects to. `git:` sources work over SSH only and run your own `git`,
 `~/.ssh/config` apply; this is how GitLab, Gitea and self-hosted repositories are reached. cuilo never prompts
 (SSH runs in batch mode unless you set your own SSH command), stops git after two minutes, and uses `git archive`,
 so nothing is checked out.
+
+### Packs that require packs
+
+A pack can build on other packs, named by a project namespace or as an official pack, with the versions it
+accepts; its pieces can then require their pieces:
+
+```toml
+# pack.toml
+[requires]
+"@acme/base" = "^1.2"
+
+# pieces/card/piece.toml
+requires = ["@acme/base/button"]
+```
+
+When the pack loads or updates, cuilo resolves each requirement: the version `cuilo.lock` has while every range
+accepts it, else the highest version the source offers that every range accepts (a folder, a tarball, a repository at
+one tag or an official pack offers one version; a namespace written with `@*` offers one per version tag). The
+lockfile records which pack required which, with the range, and each required pack's version, digest and signer.
+Signature checks apply to required packs as to any other. Conflicts, cycles and missing namespaces stop the plan with
+errors that name both packs and both ranges; an update that would leave another pack's range is refused, and a
+required pack nothing needs any more leaves the lockfile.
 
 ### Registry items
 
@@ -334,7 +389,9 @@ revoked = ["1C3B7AE36BE79191"] # key ids refused even when the signature is vali
 A bad signature or a revoked key is always refused; cuilo also ships its own revocation list. The lockfile records
 the whole public key that signed each pack, not only its key id, and a later version signed by another key, or not
 signed, is refused. Two trusted keys with the same key id are refused as a config error. Official packs ship inside
-cuilo and need no signature.
+cuilo and need no signature. A namespace written with `@*` takes only packs signed by a trusted key, even without
+`require`, since any tag pushed to its repository could otherwise be picked as the newest version; a namespace pinned
+to one tag still takes unsigned packs.
 
 ### Updating generated code
 
@@ -365,7 +422,10 @@ ast_grep = "migrations/2.0.0-button.yml" # or: rename = { from = "OldName", to =
 
 `rename` is built in and matches whole words. `ast_grep` rules run with [ast-grep](https://ast-grep.github.io)
 (`ast-grep` on `PATH`, or `ast_grep = { command = [...] }` in your user config); it reads each file on stdin and
-cuilo applies the edits it reports, so ast-grep never writes to the project. Files the update itself changes are
+cuilo applies the edits it reports, so ast-grep never writes to the project. It runs in a throwaway folder in the
+user cache with an empty `--config` and a minimal environment, so the project's `sgconfig.yml` (whose
+`customLanguages` load native libraries) and its `node_modules` (which `bunx`/`npx` would resolve) can't steer it;
+external patchers run the same way. Files the update itself changes are
 skipped and noted, and an update can run without migrations.
 
 Any plan can be reviewed hunk by hunk before applying, like `git add -p`: keep a file's whole change, none of it,
@@ -473,6 +533,7 @@ checks would never see it.
 | `compose`                       | Android Studio 2026.1.3's Empty Activity with AGP 9.5.3, Compose BOM 2026.11.01, compileSdk 37.2 and Gradle 9.9.2         |
 | `compose-multiplatform`         | the [KMP wizard](https://kmp.jetbrains.com)'s Desktop target with tests: Compose Multiplatform 1.12.2, Gradle 9.5.1       |
 | `compose-multiplatform-legacy`  | `compose-multiplatform` moved back to the wizard's older layout: one `composeApp` module, the desktop app included        |
+| `compose-multiplatform-server`  | `compose-multiplatform-legacy` with its shared code in a `shared` module without Compose, for the older server layout     |
 | `swiftui`                       | Xcode 27.2's iOS App template (SwiftUI, Swift Testing, no storage), without the UI test target                            |
 | `swiftui-package`               | Swift 6.4.2's `swift package init --type library`, plus the iOS 17 and macOS 14 `platforms` SwiftUI needs                 |
 
@@ -482,7 +543,10 @@ templates the apps install: the strings in Android Studio's `wizard-template.jar
 `compose-multiplatform` the wizard's daemon JVM pin, so Gradle runs on the JDK it is given.
 `compose-multiplatform-legacy` has the same versions and code in the layout the wizard and JetBrains'
 [KMP-App-Template](https://github.com/Kotlin/KMP-App-Template) used before they renamed `composeApp` to `shared`: no
-`desktopApp`, with `composeApp` running the desktop app itself. All three add
+`desktopApp`, with `composeApp` running the desktop app itself. `compose-multiplatform-server` is that layout as the
+wizard made it with a server: `composeApp` holds the UI and its `jvm()` target, and `shared`, plain Kotlin
+Multiplatform with `Greeting`, `Platform` and `SERVER_PORT`, has no Compose, so pieces must land in `composeApp`. It
+leaves out the `server` module, which no piece touches. All four add
 `allWarningsAsErrors`, and `compose` Android lint with warnings as errors, without the checks that only report newer
 releases or the icons it leaves out. The wizard call is `generateKmtProject` with `name=CuiloFixture`,
 `id=com.example.fixture` and the spec

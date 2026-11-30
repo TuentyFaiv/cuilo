@@ -176,8 +176,9 @@ impl Engine {
 	/// rerunning failed checks without the plan to tell whether it caused them.
 	///
 	/// The checks run the pack's files, such as a `build.rs`, as the user: call it only in a trusted
-	/// project, once the user has agreed to the plan.
+	/// project, once the user has agreed to the plan. A plan that breaks the team policy is refused.
 	pub fn verify(&self, plan: &Plan<Validated>) -> Result<Verification, EngineError> {
+		self.allowed(plan)?;
 		let fail = |message: &str| EngineError::Verify(message.to_owned());
 		let root = self
 			.root

@@ -31,8 +31,11 @@ Something went wrong, and cuilo prints `error: <message>` on stderr. With `--jso
 - A source that cannot be loaded or verified: a bad source string, a failed download, a pack that does not validate, a refused signature, a source whose files changed since `cuilo.lock` pinned them, or a pack that takes an official name.
 - A patch that cannot apply, such as a missing file or an anchor that is missing or not unique.
 - A user or project config that cannot be read.
+- A `cuilo.policy.toml` that cannot be read, or the org policy it extends when cuilo can neither find it in its cache nor download it with the pinned hash. See [team policies](/guides/team-policies/#pinning-and-the-cache).
+- A `cuilo.policy.toml` that tries to loosen a rule of the org policy it extends. See [team policies](/guides/team-policies/#a-project-policy-cannot-loosen-the-orgs).
 - `--review` without a terminal.
 - `cuilo undo` when the files changed since that transaction, unless you pass `--force`.
+- `cuilo remove` of a piece other pieces require, without `--with-dependents`, or of a piece the project does not have. With `--json`, a refused removal also lists the pieces that require it as `dependents`.
 - A package manager command that fails after the plan was applied with `--install`. The generated files stay applied; add the packages yourself.
 
 ## 2: usage, or confirmation needed
@@ -76,9 +79,11 @@ Each problem has one of these kinds:
 | `conflict`     | A file exists with other content (`--force` replaces it), changed while planning, or an update conflicts with your edits. |
 | `not_declared` | The pack's `permissions.write` does not cover the path.                                                                   |
 | `not_granted`  | You did not grant the pack permission to write there, or to add dependencies.                                             |
-| `forbidden`    | No pack may write there, such as `.git/`, `.cuilo/` or `cuilo.lock`.                                                      |
+| `forbidden`    | No pack may write there, such as `.git/`, `.cuilo/`, `cuilo.lock`, `cuilo.policy.toml` or `cuilo.json`.                   |
 | `unsafe`       | The path goes through a symlink or a file.                                                                                |
 | `unavailable`  | A tool the plan needs is missing, such as `ast-grep` for a migration.                                                     |
+
+A plan that breaks the [team policy](/guides/team-policies/) also exits with `3`, with `--dry-run` too. cuilo prints the plan with each violation under `Blocked by the team policy:`, then `Nothing was changed: the team policy in cuilo.policy.toml blocks this plan, and no flag overrides it.` With `--json`, it prints the plan, whose `violations` list each rule it breaks, with `"applied": null` and `"error": "the team policy in cuilo.policy.toml blocks this plan"`. A rejected plan's JSON also carries `violations` when it breaks the policy as well. `cuilo pack add` exits with `3` for a pack the policy blocks, and with `--json` prints `{ "error": "the team policy blocks this", "violations": [...] }`.
 
 `--verify` also exits with `3` when a check fails because of the plan. cuilo prints `Nothing was changed: a check fails with this plan.`, or with `--json` the plan and the check results with `"applied": null`. See [verify](/guides/verify/).
 

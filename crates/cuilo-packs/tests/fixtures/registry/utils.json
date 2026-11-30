@@ -1,0 +1,16 @@
+{
+	"$schema": "https://ui.shadcn.com/schema/registry-item.json",
+	"name": "utils",
+	"type": "registry:lib",
+	"dependencies": [
+		"clsx@^2.1",
+		"tailwind-merge@^3"
+	],
+	"files": [
+		{
+			"path": "registry/new-york/lib/utils.ts",
+			"type": "registry:lib",
+			"content": "import { clsx, type ClassValue } from \"clsx\"\nimport { twMerge } from \"tailwind-merge\"\n\nexport function cn(...inputs: ClassValue[]) {\n  return twMerge(clsx(inputs))\n}\n"
+		}
+	]
+}

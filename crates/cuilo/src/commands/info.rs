@@ -47,9 +47,30 @@ impl Session {
 		Ok(())
 	}
 
-	#[allow(clippy::unused_self, reason = "every command is a session method")]
 	pub(super) fn detect(self, context: &Context) -> anyhow::Result<()> {
-		Output::json(&context.engine.project()?);
+		let project = context.engine.project()?;
+		if self.json {
+			Output::json(&project);
+			return Ok(());
+		}
+		let list = |values: &mut dyn Iterator<Item = &String>| {
+			values.map(|value| printable_line(value)).collect::<Vec<_>>().join(", ")
+		};
+		let mut lines: Vec<(&str, String)> = project
+			.stack
+			.facts()
+			.map(|(fact, values)| (fact.as_str(), list(&mut values.iter())))
+			.collect();
+		if !project.env.is_empty() {
+			lines.push(("env", list(&mut project.env.iter())));
+		}
+		if lines.is_empty() {
+			println!("cuilo detects nothing here; set `stack` in cuilo.json to describe the project.");
+		}
+		let width = lines.iter().map(|(key, _)| key.len()).max().unwrap_or_default();
+		for (key, values) in lines {
+			println!("{key:<width$}  {values}");
+		}
 		Ok(())
 	}
 

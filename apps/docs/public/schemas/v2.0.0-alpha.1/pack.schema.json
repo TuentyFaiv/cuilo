@@ -1,0 +1,218 @@
+{
+  "$defs": {
+    "Glob": {
+      "description": "Relative path glob: `*` within a segment, `?` one character, `**` any segments.",
+      "minLength": 1,
+      "type": "string"
+    },
+    "Migration": {
+      "additionalProperties": false,
+      "description": "A change to project code made when an update crosses `to`, shown in the plan like any other change.",
+      "properties": {
+        "ast_grep": {
+          "description": "An ast-grep rule file in the pack, e.g. `migrations/2.0.0.yml`; needs the `ast-grep` program.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "description": "What it changes, for the plan.",
+          "type": "string"
+        },
+        "files": {
+          "description": "Project files it runs on; they must also be in `permissions.write`.",
+          "items": {
+            "$ref": "#/$defs/Glob"
+          },
+          "type": "array"
+        },
+        "rename": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rename"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Renames an identifier, matching whole words only."
+        },
+        "to": {
+          "$ref": "#/$defs/SemVer",
+          "description": "Runs when updating from a version below this one to this one or later."
+        }
+      },
+      "required": [
+        "to",
+        "description",
+        "files"
+      ],
+      "type": "object"
+    },
+    "Name": {
+      "pattern": "^[a-z](?:[a-z0-9]|-(?=[a-z0-9])){0,63}$",
+      "type": "string"
+    },
+    "PackKind": {
+      "description": "What a pack is for.",
+      "oneOf": [
+        {
+          "const": "ui",
+          "description": "User interface code, such as components, screens and their styles, on any platform.",
+          "type": "string"
+        },
+        {
+          "const": "backend",
+          "description": "Server code, such as HTTP routes, middleware, errors and database access.",
+          "type": "string"
+        },
+        {
+          "const": "mobile",
+          "description": "Code for phone and tablet apps, e.g. with Swift, Flutter or Jetpack Compose.",
+          "type": "string"
+        },
+        {
+          "const": "desktop",
+          "description": "Code for desktop apps on Windows, macOS or Linux, e.g. with Flutter, Compose Multiplatform or Dioxus.",
+          "type": "string"
+        }
+      ]
+    },
+    "PackTranslation": {
+      "additionalProperties": false,
+      "description": "A pack's text in one locale.",
+      "properties": {
+        "description": {
+          "description": "The pack's `description` in this locale; the pack must have a `description`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Permissions": {
+      "additionalProperties": false,
+      "description": "What a pack may do; granted by the user on install.",
+      "properties": {
+        "commands": {
+          "description": "External commands the pack may run.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "dependencies": {
+          "description": "Whether the pack may add dependencies.",
+          "type": "boolean"
+        },
+        "write": {
+          "default": [],
+          "description": "Paths the pack may create or modify.",
+          "items": {
+            "$ref": "#/$defs/Glob"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "Rename": {
+      "additionalProperties": false,
+      "description": "Old and new identifier.",
+      "properties": {
+        "from": {
+          "description": "Identifier to replace.",
+          "type": "string"
+        },
+        "to": {
+          "description": "Its replacement.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
+    "SemVer": {
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-((?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`pack.toml`: a pack's name, version and permissions.",
+  "properties": {
+    "description": {
+      "description": "One-line summary.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "kinds": {
+      "description": "What the pack is for, as many as apply: `ui`, `backend`, `mobile` or `desktop`, each once, e.g.\n`[\"ui\", \"mobile\"]`. The pack directory lists the pack under each kind.",
+      "items": {
+        "$ref": "#/$defs/PackKind"
+      },
+      "type": "array",
+      "uniqueItems": true
+    },
+    "license": {
+      "description": "SPDX license expression.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "migrations": {
+      "description": "Code changes applied when an update crosses a version.",
+      "items": {
+        "$ref": "#/$defs/Migration"
+      },
+      "type": "array"
+    },
+    "name": {
+      "$ref": "#/$defs/Name",
+      "description": "Lowercase letters, digits and `-`, starting with a letter."
+    },
+    "permissions": {
+      "$ref": "#/$defs/Permissions",
+      "default": {
+        "write": []
+      },
+      "description": "What the pack may do in a project."
+    },
+    "schema_version": {
+      "description": "Manifest format version; must be `1`.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "translations": {
+      "additionalProperties": false,
+      "description": "The pack's text in other languages, by locale, e.g. `[translations.es-mx]`. Readers in that locale see it,\nand the English text where it gives none.",
+      "patternProperties": {
+        "^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$": {
+          "$ref": "#/$defs/PackTranslation"
+        }
+      },
+      "type": "object"
+    },
+    "version": {
+      "$ref": "#/$defs/SemVer",
+      "description": "Semantic version of the pack."
+    }
+  },
+  "required": [
+    "schema_version",
+    "name",
+    "version"
+  ],
+  "title": "PackManifest",
+  "type": "object"
+}

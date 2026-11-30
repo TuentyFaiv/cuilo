@@ -6,6 +6,16 @@ target = "src/shared"
 [translations.es-mx]
 description = "La conexión a la base de datos que usan los repositorios de `resource`, leída de `DATABASE_URL`: un pool de sqlx, un cliente de Drizzle o Prisma, sesiones de SQLAlchemy o una conexión de GORM."
 
+[translations.es-mx.steps]
+set-database-url = "Define `DATABASE_URL` con la cadena de conexión de tu PostgreSQL."
+set-async-database-url = "Define `DATABASE_URL` con una URL asíncrona de SQLAlchemy, p. ej. una que empiece con `postgresql+asyncpg://`, y agrega su driver, como `asyncpg`."
+point-drizzle-kit-at-the-tables = "Indícale a drizzle-kit dónde están tus tablas en `drizzle.config.ts` con `export default defineConfig({ dialect: \"postgresql\", schema: \"./src/**/*.table.ts\", dbCredentials: { url: process.env.DATABASE_URL! } })`, importando `defineConfig` de `drizzle-kit`."
+generate-the-prisma-client = "Genera el cliente donde lo importa `src/shared/database.ts`, con `provider = \"prisma-client\"` y `output = \"../src/generated/prisma\"` en el generador de `prisma/schema.prisma`, como lo escribe `prisma init`, y luego corre `prisma generate`."
+declare-module = "Declara el módulo con `mod database;` en `src/main.rs`."
+enable-sqlx-features = "Activa las features de sqlx que usa el código con `cargo add sqlx --features runtime-tokio,tls-rustls,postgres,uuid,chrono`."
+connect = "Conéctate en `main` con `database::connect().await` y pásales el `PgPool` a tus repositorios."
+open-the-connection = "Abre la conexión en `main` con `db, err := database.Open()`, del paquete `internal/database` de tu módulo, y pásales `db` a tus repositorios."
+
 [[variants]]
 name = "hono-drizzle"
 when = { framework = "hono", language = "typescript", database = "drizzle" }
@@ -55,22 +65,27 @@ files = "files/go"
 target = "internal/database"
 
 [[steps]]
+id = "set-database-url"
 text = "Set `DATABASE_URL` to your PostgreSQL connection string."
 variants = ["hono-drizzle", "hono-prisma", "express-drizzle", "express-prisma", "axum", "chi", "echo", "echo-v5"]
 
 [[steps]]
+id = "set-async-database-url"
 text = "Set `DATABASE_URL` to an async SQLAlchemy URL, e.g. one that starts with `postgresql+asyncpg://`, and add its driver, such as `asyncpg`."
 variants = ["fastapi"]
 
 [[steps]]
+id = "point-drizzle-kit-at-the-tables"
 text = "Point drizzle-kit at your tables in `drizzle.config.ts` with `export default defineConfig({ dialect: \"postgresql\", schema: \"./src/**/*.table.ts\", dbCredentials: { url: process.env.DATABASE_URL! } })`, importing `defineConfig` from `drizzle-kit`."
 variants = ["hono-drizzle", "express-drizzle"]
 
 [[steps]]
+id = "generate-the-prisma-client"
 text = "Generate the client where `src/shared/database.ts` imports it, with `provider = \"prisma-client\"` and `output = \"../src/generated/prisma\"` in the generator of `prisma/schema.prisma`, as `prisma init` writes it, then run `prisma generate`."
 variants = ["hono-prisma", "express-prisma"]
 
 [[steps]]
+id = "declare-module"
 text = "Declare the module with `mod database;` in `src/main.rs`."
 variants = ["axum"]
 
@@ -82,14 +97,17 @@ position = "before"
 insert = "mod database;\n\n"
 
 [[steps]]
+id = "enable-sqlx-features"
 text = "Enable the sqlx features the code uses with `cargo add sqlx --features runtime-tokio,tls-rustls,postgres,uuid,chrono`."
 variants = ["axum"]
 
 [[steps]]
+id = "connect"
 text = "Connect in `main` with `database::connect().await` and give the `PgPool` to your repositories."
 variants = ["axum"]
 
 [[steps]]
+id = "open-the-connection"
 text = "Open the connection in `main` with `db, err := database.Open()` from your module's `internal/database` package, and give `db` to your repositories."
 variants = ["chi", "echo", "echo-v5"]
 

@@ -704,6 +704,23 @@ pub(crate) const STACKS: &[Stack] = &[
 		follow: Follow::ComposeUiTest("composeApp"),
 	},
 	Stack {
+		name: "compose-multiplatform-server",
+		ecosystem: Ecosystem::Gradle,
+		detects: &[("framework", "compose-multiplatform"), ("language", "kotlin")],
+		covers: &[Cover::all("ui", "compose-multiplatform")],
+		sources: &["composeApp/src/commonMain/kotlin/", "composeApp/src/jvmTest/kotlin/"],
+		hold: &[],
+		prepare: &[],
+		browser: false,
+		checks: &[Check::run(&[
+			"./gradlew",
+			"--console=plain",
+			":composeApp:compileKotlinJvm",
+		])],
+		tests: &[Check::run(&["./gradlew", "--console=plain", ":composeApp:jvmTest"])],
+		follow: Follow::ComposeUiTest("composeApp"),
+	},
+	Stack {
 		name: "compose",
 		ecosystem: Ecosystem::Android,
 		detects: &[

@@ -5,6 +5,7 @@ mod detect;
 mod fs;
 mod imports;
 mod lock;
+mod packages;
 mod store;
 mod trust;
 
@@ -13,15 +14,16 @@ use std::path::Path;
 use std::sync::Arc;
 
 pub use config::{
-	ConfigError, ExternalPatcher, HostAuth, ProjectConfig, RegistryAliases, RegistryConfig, SigningConfig, ToolTrust,
-	ToolsConfig, UpdatePolicy, UserConfig, user_cache_dir,
+	ConfigError, ExternalPatcher, HostAuth, ProjectConfig, RegistryAliases, RegistryConfig, RelativeCacheDir,
+	SigningConfig, ToolTrust, ToolsConfig, UpdatePolicy, UserConfig, check_user_cache_dir, user_cache_dir,
 };
 pub use detect::{ProjectModel, parse_jsonc};
-pub(crate) use detect::{declared_packages, detect, normalized_python_name};
+pub(crate) use detect::{declared_packages, detect, module_builds, normalized_python_name};
 pub use fs::{DiskFs, EntryKind, Fs, MemoryFs};
 pub(crate) use imports::{import_style, is_commonjs};
 pub(crate) use lock::instance_id;
-pub use lock::{FileRecord, Instance, LockError, Lockfile, PackRecord, PatchRecord};
+pub use lock::{FileRecord, Instance, Location, LockError, Lockfile, PackRecord, PatchRecord, RequiredPack};
+pub(crate) use packages::declared_requirements;
 pub(crate) use store::ObjectStore;
 pub use store::StoreError;
 pub use trust::TrustedProjects;

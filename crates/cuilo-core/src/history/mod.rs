@@ -289,6 +289,7 @@ pub(crate) fn apply(
 			} else {
 				workspace.remove(edit.path)?;
 				sink.emit(&Event::Removed(edit.path));
+				remove_emptied_dirs(workspace, edit.path);
 			}
 			written += 1;
 		}
@@ -384,6 +385,17 @@ pub(crate) fn undo(
 	Ok(Some(transaction))
 }
 
+/// Removes the folders of `removed` that are empty now, deepest first, up to the first that is not or cannot be
+/// removed; restoring the file creates them again.
+fn remove_emptied_dirs(workspace: &Workspace, removed: &RelPath) {
+	let folders: Vec<RelPath> = removed.ancestors().collect();
+	for folder in folders.iter().rev() {
+		if !workspace.remove_empty_dir(folder).unwrap_or(false) {
+			break;
+		}
+	}
+}
+
 fn restore(
 	workspace: &Workspace,
 	store: &ObjectStore<'_>,
@@ -430,7 +442,7 @@ mod tests {
 
 	use super::*;
 	use crate::event::NoopSink;
-	use crate::workspace::MemoryFs;
+	use crate::workspace::{EntryKind, Fs, MemoryFs};
 
 	fn rel(path: &str) -> RelPath {
 		RelPath::new(path).unwrap()
@@ -588,6 +600,64 @@ mod tests {
 		undo(&workspace, false, &NoopSink).unwrap();
 
 		assert_eq!(removed, None);
+		assert_eq!(workspace.read(&path).unwrap().as_deref(), Some(&b"old"[..]));
+	}
+
+	/// A [`MemoryFs`] that cannot remove folders.
+	#[derive(Debug, Default)]
+	struct StuckFolders(MemoryFs);
+
+	impl Fs for StuckFolders {
+		fn entry(&self, path: &RelPath) -> std::io::Result<Option<EntryKind>> {
+			self.0.entry(path)
+		}
+		fn read(&self, path: &RelPath) -> std::io::Result<Vec<u8>> {
+			self.0.read(path)
+		}
+		fn write(&self, path: &RelPath, bytes: &[u8]) -> std::io::Result<()> {
+			self.0.write(path, bytes)
+		}
+		fn create_new(&self, path: &RelPath, bytes: &[u8]) -> std::io::Result<()> {
+			self.0.create_new(path, bytes)
+		}
+		fn create_dir(&self, path: &RelPath) -> std::io::Result<()> {
+			self.0.create_dir(path)
+		}
+		fn remove_file(&self, path: &RelPath) -> std::io::Result<()> {
+			self.0.remove_file(path)
+		}
+		fn remove_dir(&self, _path: &RelPath) -> std::io::Result<()> {
+			Err(std::io::ErrorKind::PermissionDenied.into())
+		}
+		fn rename(&self, from: &RelPath, to: &RelPath) -> std::io::Result<()> {
+			self.0.rename(from, to)
+		}
+		fn list(&self, dir: Option<&RelPath>) -> std::io::Result<Vec<String>> {
+			self.0.list(dir)
+		}
+	}
+
+	#[test]
+	fn a_deleted_file_should_stay_restorable_when_its_folder_cannot_be_removed() {
+		let workspace = Workspace::new(Arc::new(StuckFolders::default()));
+		let path = rel("src/old.txt");
+		workspace.write(&path, b"old").unwrap();
+
+		apply(
+			&workspace,
+			"test".to_owned(),
+			&[Edit {
+				path: &path,
+				expected: Some(Digest::of(b"old")),
+				contents: None,
+			}],
+			None,
+			&NoopSink,
+		)
+		.unwrap();
+		assert_eq!(workspace.read(&path).unwrap(), None);
+		undo(&workspace, false, &NoopSink).unwrap();
+
 		assert_eq!(workspace.read(&path).unwrap().as_deref(), Some(&b"old"[..]));
 	}
 

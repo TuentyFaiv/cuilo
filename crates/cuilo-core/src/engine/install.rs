@@ -7,6 +7,7 @@ use serde::Serialize;
 
 use super::{Engine, EngineError};
 use crate::model::{Dependency, Ecosystem, Fact, Stack};
+use crate::pack::is_bare_python_version;
 use crate::workspace::{declared_packages, normalized_python_name};
 
 /// One command of the project's package manager, run from the project root.
@@ -98,13 +99,20 @@ impl Engine {
 	}
 }
 
-/// `dependency` as its package manager writes it, e.g. `zod@^4.1`, `uvicorn[standard]>=0.30`.
+/// `dependency` as its package manager writes it, e.g. `zod@^4.1`, `uvicorn[standard]>=0.30`, `httpx==0.28.1`.
 fn spec(ecosystem: Ecosystem, dependency: &Dependency) -> String {
 	let Dependency { name, version, .. } = dependency;
 	match (ecosystem, version.is_empty()) {
 		(Ecosystem::Rubygems, _) | (_, true) => name.clone(),
-		(Ecosystem::Pypi, false) if dependency.features.is_empty() => format!("{name}{version}"),
-		(Ecosystem::Pypi, false) => format!("{name}[{}]{version}", dependency.features.join(",")),
+		(Ecosystem::Pypi, false) => {
+			let extras = if dependency.features.is_empty() {
+				String::new()
+			} else {
+				format!("[{}]", dependency.features.join(","))
+			};
+			let exact = if is_bare_python_version(version) { "==" } else { "" };
+			format!("{name}{extras}{exact}{version}")
+		}
 		(Ecosystem::Pub | Ecosystem::Packagist, false) => format!("{name}:{version}"),
 		(Ecosystem::Npm | Ecosystem::Cargo | Ecosystem::Go, false) => format!("{name}@{version}"),
 	}
@@ -275,6 +283,21 @@ mod tests {
 				&[&dependency(Ecosystem::Pub, "drift", "^2.20", false)]
 			)),
 			["flutter pub add drift:^2.20"]
+		);
+	}
+
+	#[test]
+	fn an_exact_python_version_should_be_written_with_its_operator() {
+		let mut uvicorn = dependency(Ecosystem::Pypi, "uvicorn", "0.30.1", false);
+		uvicorn.features = vec!["standard".to_owned()];
+
+		assert_eq!(
+			lines(commands(
+				Ecosystem::Pypi,
+				&stack("uv"),
+				&[&dependency(Ecosystem::Pypi, "httpx", "0.28.1", false), &uvicorn]
+			)),
+			["uv add httpx==0.28.1 'uvicorn[standard]==0.30.1'"]
 		);
 	}
 

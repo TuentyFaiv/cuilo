@@ -22,11 +22,14 @@ anyhow.workspace = true
 clap.workspace = true
 clap_complete.workspace = true
 clap_mangen.workspace = true
+minisign.workspace = true
 minisign-verify.workspace = true
+rpassword.workspace = true
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+toml.workspace = true
 cuilo-core.workspace = true
 cuilo-mcp.workspace = true
 cuilo-packs.workspace = true
@@ -35,6 +38,7 @@ cuilo-rpc.workspace = true
 [dev-dependencies]
 serde_json.workspace = true
 assert_cmd.workspace = true
+insta.workspace = true
 predicates.workspace = true
 tempfile.workspace = true
 

@@ -238,9 +238,8 @@ impl ProjectTools {
 	}
 
 	fn run(&self, program: &Path, step: &Step, text: &str) -> Result<Option<String>, FormatError> {
-		let program_text = program.to_string_lossy();
 		let output = process::run_in(
-			&program_text,
+			program,
 			&step.args,
 			text.as_bytes().to_vec(),
 			TIMEOUT,

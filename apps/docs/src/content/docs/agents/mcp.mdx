@@ -44,6 +44,12 @@ Many clients describe a stdio server with an object like this one. Your client's
 </TabItem>
 </Tabs>
 
+To let an agent plan but never apply, add `--read-only`; see [Read-only mode](#read-only-mode).
+
+### The server's environment
+
+`cuilo mcp` reads its [environment variables](/reference/environment/), such as `CUILO_CONFIG_DIR` and `CUILO_REVOCATIONS_URL`, from the environment the client starts it in, never from project files it reads. The client's MCP config sets that environment, for example with an `env` block, and a project can carry such a config, as `.mcp.json` does for Claude Code and `.cursor/mcp.json` for Cursor. That config also chooses the command and `PATH`, so it can run any program as you: let your client start only MCP servers you trust.
+
 ### What the server offers
 
 - Protocol versions `2025-11-25`, `2025-06-18`, `2025-03-26` and `2024-11-05`. When a client asks for another version, the server answers with `2025-11-25`.
@@ -60,13 +66,15 @@ Pending plans live in the server's memory. Plan ids start at `1` in each session
 
 `list_packs` shows the official packs plus the packs this session loaded, such as with `add_pack`. A pack from any other source needs `add_pack` again in each new session. When the lockfile pins that source, `add_pack` loads the pinned files.
 
+`add_pack` also loads the packs that the pack's [`[requires]`](/packs/write-a-pack/#packs-that-build-on-other-packs) names, as `cuilo pack add` does. Its result is the pack's `name`, `version`, `source`, `digest`, `signer`, `description`, `permissions` and `pieces`, plus `resolved`: one entry per requirement, of the pack and of the packs it requires, with `by` (the pack that requires it), `source` (the requirement, such as `@acme/base`), `range` (such as `^1.2`) and `pack` (the pack it resolved to, in the same form). `signer` is the public key that verified the pack, or `null`. A requirement that does not resolve, such as a range that no version satisfies, fails the call with the same error as `cuilo pack add`.
+
 ## How an agent should work
 
 <Steps>
 
 1. **Find a piece.** `detect_project` shows the stack. `list_packs` shows packs and pieces. `add_pack` loads a pack from a source. `describe_piece` shows a piece's inputs, variants, files, patches and steps.
 
-2. **Plan it.** Call `plan_add`, or `plan_adopt`, `plan_update` or `plan_capture`. The result holds a plan id and a report: a `summary`, the `changes` (each with `path` and `action`, plus `risk` and `diff` when they apply), the `instances`, the `dependencies`, any `notes` and any `next_steps`. Nothing is written yet.
+2. **Plan it.** Call `plan_add`, or `plan_adopt`, `plan_update`, `plan_capture` or `plan_remove`. The result holds a plan id and a report: a `summary`, the `changes` (each with `path` and `action`, plus `risk` and `diff` when they apply), the `instances`, the `dependencies`, any `notes`, any `next_steps` and any `violations` of the [team policy](/guides/team-policies/). A removal's report also lists the `removed` instance ids and what it leaves as `kept`. Nothing is written yet.
 
 3. **Show the user the plan.** Show every change, every `risk` reason and every note. `plan_hunks` returns the lines of each change. To keep only part of a plan, call `select_hunks` with `all`, `none` or a list of hunk indexes per path, for example `{"plan": 1, "keep": {"src/a.ts": [0, 2], "src/b.ts": "none"}}`. Paths you leave out keep their whole change. `discard_plan` drops the plan.
 
@@ -80,22 +88,23 @@ Pending plans live in the server's memory. Plan ids start at `1` in each session
 
 ## Tools
 
-Each tool's annotations tell the client what it does: `readOnlyHint` is true only for read-only tools, and `destructiveHint` is true for the others. `idempotentHint` is false for every tool. `openWorldHint` is true for `add_pack` and `plan_update`, the two tools that can download packs.
+Each tool's annotations tell the client what it does: `readOnlyHint` is true only for read-only tools, and `destructiveHint` is true for the others. `idempotentHint` is false for every tool. `openWorldHint` is true for `add_pack` and `plan_update`, the two tools that can download packs, except on a [read-only server](#read-only-mode), where they download nothing.
 
 ### Read-only
 
-These change nothing in the project. `add_pack` and `plan_update` may download a pack into your cuilo cache.
+These change nothing in the project. `add_pack` and `plan_update` may download a pack into your cuilo cache. A [read-only server](#read-only-mode) serves only these tools.
 
 | Tool | Arguments | What it does |
 | --- | --- | --- |
 | `detect_project` | none | Detect the project's stack: language, framework, styling, package manager and more. |
 | `list_packs` | none | List the loaded packs and their pieces. |
-| `add_pack` | `source` | Load a pack from a source: `./folder`, `gh:owner/repo@tag`, an HTTPS `.tar.gz`, `git:` over SSH, `registry:` items or `@namespace/pack`. |
+| `add_pack` | `source`; optional `tier` (`reviewed`, `signed`) | Load a pack from a source: `namespace/pack` from the [community directory](/packs/directory/), `./folder`, `gh:owner/repo@tag`, an HTTPS `.tar.gz`, `git:` over SSH, `registry:` items or `@namespace/pack`. The packs it requires load with it, and `resolved` lists what each requirement resolved to. A directory pack loads only when it is Reviewed, unless `tier` is `signed`; the result's `listing` has its id and tier. |
 | `describe_piece` | `pack`, `piece` | Describe a piece: its inputs, variants, files, patches and steps. |
 | `plan_add` | `pack`, `piece`; optional `inputs`, `variant`, `target`, `force`, `wire` | Plan generating a piece (and the pieces it requires). Returns a plan id and its changes, notes and next steps; nothing is written. `wire` applies the piece's wiring steps, such as mounting its routes in the app's entry file, as patches in the plan; it defaults to `wire` in your user config. |
 | `plan_adopt` | `pack`, `piece`; optional `inputs`, `variant`, `target`, `force` | Plan taking over existing code as a piece, so later updates merge into it. Existing files are not changed. |
 | `plan_update` | `pack`; optional `source`, `on_conflict` (`refuse`, `markers`, `ours`, `theirs`), `force`, `migrate` (default `true`) | Plan updating everything generated from a pack to its newest loaded version, or to `source`, merging the user's edits. |
 | `plan_capture` | `pack_dir`, `pack`, `piece`, `files`; optional `example`, `force` | Plan turning project files into a new piece of a local pack. |
+| `plan_remove` | `target`, optional `name`; or `pack`; optional `with_dependents` | Plan removing a generated piece: `target` is `pack/piece`, a piece name or an instance id from `status`, and `name` picks an instance by its `name` input; `pack` removes every piece from that pack. Files the user has not edited are deleted and the regions the piece inserted are taken out; the rest is listed as `kept`. A piece other pieces require is refused unless `with_dependents`. See [remove a piece](/guides/packs-and-pieces/#remove-a-piece). |
 | `plan_hunks` | `plan` | List each change of a pending plan as hunks that can be kept or skipped. |
 | `select_hunks` | `plan`, `keep` | Keep only some changes of a pending plan: per path, `all`, `none` or a list of hunk indexes. |
 | `install_commands` | `plan` | The package-manager commands that add the packages a pending plan lists, skipping ones the project already has. Nothing runs; show them to the user before running any. |
@@ -117,21 +126,109 @@ These change nothing in the project. `add_pack` and `plan_update` may download a
 | --- | --- | --- |
 | `verify_plan` | `plan` | Apply a pending plan to a throwaway copy of the project and run the project's own checks (type check, lint, tests) there; the project is not changed. Code from the pack runs as the user, so show the user the plan and ask first. Needs a project the user trusts. |
 
+[`cuilo pack propose`](/guides/updates/#propose-your-edits-upstream), which turns edits to generated files into a patch of the pack's templates, has no tool, nor an RPC method: with `--pr`, it runs `gh` and reaches the network. Run it in a terminal.
+
 ## Consent rules
 
 The server's instructions and tool descriptions give the agent these rules. Clients that honor annotations can also ask you before any tool that is not read-only.
 
 - **`apply_plan`**: the agent shows you the plan first.
+- **`plan_remove`**: the agent shows you what the plan deletes and what it keeps, and passes `with_dependents` only when you agree to remove the pieces that require it too.
 - **`verify_plan`**: the checks run with the plan's files in place, so code from the pack, such as a build script or a test, runs as you. The agent shows you the plan and calls `verify_plan` only after you agree.
 - **`install_commands`**: this tool runs nothing. The agent shows you the commands and runs them only with your consent. Packages a package manager adds are outside cuilo's history, so `undo` does not remove them.
 - **Wiring**: the agent leaves `wire` unset unless you ask, so your own `wire` setting applies, and relays the plan's next steps after applying it.
 - **Trust**: when a plan notes that files were not formatted because the project is not trusted, the agent tells you. Trusting a project lets its own tools run, so only you should run `cuilo trust`. The [formatters and trust guide](/guides/formatters-and-trust/) explains what trust allows.
+- **Directory tiers**: `add_pack` loads a pack from the community directory only when the directory's maintainer reviewed it. The agent passes `tier: "signed"`, which also loads packs that passed only the automatic checks, only when you ask for such a pack, after telling you no one reviewed it. A team policy with `packs.reviewed_only` refuses those anyway.
+- **Team policy**: a plan whose report lists `violations` breaks the project's [team policy](/guides/team-policies/), `cuilo.policy.toml`. `apply_plan` and `verify_plan` refuse it and nothing overrides that, so the agent shows you each violation and never edits `cuilo.policy.toml` to get past one.
+- **Warnings**: what cuilo warns about while it answers, such as a [list of revoked signing keys](/packs/signing/#revoke-a-key) it could not refresh, comes with the tool's result, or its error, as `notes`, each with a `message`, instead of on stderr. The agent relays them to you.
 
 `undo` with `force` discards edits made after the transaction. The server sets no rule for it, so tell your agent to check with you before it passes `force`.
 
 :::caution
-Annotations and instructions guide the agent and the client. They do not stop an agent that ignores them. Keep your client's approval prompts on for tools that are not read-only.
+Annotations and instructions guide the agent and the client. They do not stop an agent that ignores them. Keep your client's approval prompts on for tools that are not read-only, or connect a [read-only server](#read-only-mode), which refuses them itself.
 :::
+
+## Read-only mode
+
+`cuilo mcp --read-only` serves only the tools that change nothing. An agent can detect the stack, describe pieces and plan changes, but it cannot apply them, undo them or run the project's checks. Use it when you want an agent to explore and propose changes without asking you before each call, or in a project you do not trust yet.
+
+### Connect a read-only server
+
+<Tabs>
+<TabItem label="Claude Code">
+
+```sh
+claude mcp add cuilo -- cuilo mcp --read-only
+```
+
+To share the server with everyone who works on the project, add `--scope project`. Claude Code then writes it to `.mcp.json` at the project root:
+
+```sh
+claude mcp add --scope project cuilo -- cuilo mcp --read-only
+```
+
+</TabItem>
+<TabItem label="Codex">
+
+```sh
+codex mcp add cuilo -- cuilo mcp --read-only
+```
+
+Or add the server to Codex's `config.toml`:
+
+```toml
+[mcp_servers.cuilo]
+command = "cuilo"
+args = ["mcp", "--read-only"]
+```
+
+</TabItem>
+<TabItem label="Cursor">
+
+Add the server to `.cursor/mcp.json` in the project, or to `~/.cursor/mcp.json` for every project:
+
+```json
+{
+  "mcpServers": {
+    "cuilo": { "type": "stdio", "command": "cuilo", "args": ["mcp", "--read-only"] }
+  }
+}
+```
+
+</TabItem>
+<TabItem label="Other clients">
+
+Give the client the command `cuilo` and the arguments `["mcp", "--read-only"]`:
+
+```json
+{ "command": "cuilo", "args": ["mcp", "--read-only"] }
+```
+
+</TabItem>
+</Tabs>
+
+`--root` works here too, as in `cuilo mcp --read-only --root /path/to/project`.
+
+### What the server leaves out
+
+| Tool | Why |
+| --- | --- |
+| `apply_plan` | It writes the project. |
+| `undo` | It writes the project. |
+| `verify_plan` | It runs the project's checks, with code from the pack in place. |
+
+`tools/list` leaves them out, and a call to one fails with a protocol error that names `--read-only`. The server refuses these calls itself, so read-only mode does not depend on the client honoring annotations.
+
+### What changes for the other tools
+
+The other 16 tools work as usual, within these limits:
+
+- **Nothing is written to disk**: not the project, its `.cuilo` folder, your user config or your cache. cuilo opens the project read-only, so any write to it fails. `why` still rebuilds an original that is not cached; it only skips caching it.
+- **Nothing is downloaded**: `add_pack`, and `plan_update` with `source`, load only a folder or a pack already in your cuilo cache. Any other source fails with an error that says so. `openWorldHint` is false for every tool.
+- **Removals are plans too**: `plan_remove` plans a removal like any other plan, and you apply it with `cuilo remove`.
+- **No other program runs**: plans are not formatted with the project's formatters and linters, even in a project you trust. cuilo's built-in patchers replace the external ones in your user config, and an update with ast-grep migrations is rejected unless `migrate` is `false`.
+
+So a plan from a read-only server can differ from what the same `cuilo` command writes. To apply a change, run that command yourself, such as `cuilo add ui/atom Badge`, which shows you the plan first, or connect a server without `--read-only`.
 
 ## Revoking trust
 

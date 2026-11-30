@@ -86,6 +86,7 @@ fn named(name: &str) -> Values {
 fn request<'a>(pack: &'a Pack, inputs: &'a Values) -> PieceRequest<'a> {
 	PieceRequest {
 		pack,
+		required: &[],
 		piece: "page",
 		inputs,
 		variant: None,
@@ -99,6 +100,7 @@ fn request<'a>(pack: &'a Pack, inputs: &'a Values) -> PieceRequest<'a> {
 fn update(pack: &Pack) -> UpdateRequest<'_> {
 	UpdateRequest {
 		pack,
+		required: &[],
 		granted: None,
 		on_conflict: OnConflict::Refuse,
 		force: false,

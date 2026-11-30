@@ -1,0 +1,45 @@
+{
+	"$schema": "https://ui.shadcn.com/schema/registry-item.json",
+	"name": "card",
+	"type": "registry:ui",
+	"description": "A card that wiggles; hand-written for cuilo's tests.",
+	"dependencies": ["clsx@^2.1"],
+	"files": [
+		{
+			"path": "registry/default/ui/card.tsx",
+			"type": "registry:ui",
+			"content": "export function Card() {\n  return <div className=\"bg-card animate-wiggle\" />\n}\n"
+		}
+	],
+	"cssVars": {
+		"theme": { "--animate-wiggle": "wiggle 1s ease-in-out infinite" },
+		"light": { "card": "oklch(1 0 0)", "background": "black" },
+		"dark": { "card": "oklch(0.2 0 0)" }
+	},
+	"css": {
+		"@plugin \"@tailwindcss/typography\"": {},
+		"@layer base": {
+			"h1": { "font-size": "var(--text-2xl)" },
+			"h2": { "font-size": "var(--text-xl)" }
+		},
+		"@keyframes wiggle": {
+			"0%, 100%": { "transform": "rotate(-3deg)" },
+			"50%": { "transform": "rotate(3deg)" }
+		}
+	},
+	"tailwind": {
+		"config": {
+			"content": ["./components/**/*.tsx"],
+			"theme": {
+				"extend": {
+					"colors": { "brand": { "DEFAULT": "var(--brand)", "foreground": "var(--brand-foreground)" } }
+				}
+			},
+			"plugins": ["require(\"tailwindcss-animate\")"]
+		}
+	},
+	"envVars": {
+		"CARD_API_URL": "http://localhost:3000",
+		"EXISTING": "from-the-item"
+	}
+}

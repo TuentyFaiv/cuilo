@@ -1,6 +1,8 @@
-//! Update checks: at most once a day, an interactive run starts a detached `cuilo upgrade
-//! --background`, which looks for a new release, installs it when the policy and the install allow,
-//! and records what it found in `update.json` in the user cache folder for later runs to report.
+//! Update checks: at most once a day, or an hour after a check that was held, an interactive run
+//! starts a detached `cuilo upgrade --background`, which looks for a new release, installs it when
+//! the policy and the install allow, and records what it found in `update.json` in the user cache
+//! folder for later runs to report. A release counts only when GitHub's releases agree with the
+//! channel file.
 
 use std::ffi::OsStr;
 use std::io::{self, IsTerminal as _};
@@ -17,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cli::Cli;
 use crate::ui::printable_line;
-use crate::upgrade::{self, Install, Kind};
+use crate::upgrade::{self, Held, Install, Kind};
 
 /// What the last check found, in the user cache folder.
 const STATE_FILE: &str = "update.json";
@@ -27,6 +29,14 @@ const LOCK_FILE: &str = "update.lock";
 
 /// How long a check's findings last, and how long a notice keeps quiet once printed.
 const DAY: u64 = 24 * 60 * 60;
+
+/// How soon a check that was held runs again, since GitHub gets a release before the channel files
+/// move.
+const HELD_RETRY: u64 = 60 * 60;
+
+/// How long the channel file may name an older release than GitHub's newest, as while a release is
+/// published, before a notice says so.
+const CHANNEL_LAG: u64 = DAY;
 
 /// How old a lock must be before another check takes it over.
 const STALE_LOCK: Duration = Duration::from_mins(10);
@@ -128,7 +138,7 @@ fn interactive(cli: &Cli, terminal: bool) -> bool {
 
 /// The channel file a build follows: `latest-pre` for a pre-release, else `latest`.
 fn channel(current: &Version) -> &'static str {
-	if current.pre.is_empty() { "latest" } else { "latest-pre" }
+	upgrade::channel_name(!current.pre.is_empty())
 }
 
 /// Seconds since the Unix epoch.
@@ -136,9 +146,14 @@ fn seconds(time: SystemTime) -> u64 {
 	time.duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs())
 }
 
+/// Whether `span` seconds have passed since `then`, or the clock went back past it.
+fn passed(span: u64, then: u64, now: u64) -> bool {
+	now < then || now - then >= span
+}
+
 /// Whether a day has passed since `then`, or the clock went back past it.
 fn a_day_since(then: u64, now: u64) -> bool {
-	now < then || now - then >= DAY
+	passed(DAY, then, now)
 }
 
 /// `update.json`: what the last check found and what was already reported. Times are seconds since
@@ -150,8 +165,13 @@ struct State {
 	checked_at: u64,
 	/// The channel file it read, `latest` or `latest-pre`.
 	channel: Option<String>,
-	/// The newest release on that channel.
+	/// The newest release on that channel, as the last check that read the channel file found it
+	/// once GitHub's releases agreed; `None` when they did not.
 	latest: Option<Version>,
+	/// Why the last check did not take the version the channel file named.
+	held: Option<Held>,
+	/// When a check first found `held` as it is.
+	held_since: u64,
 	/// When a notice was last printed.
 	noticed_at: u64,
 	/// When the warning about an invalid `CUILO_UPDATES` was last printed.
@@ -193,9 +213,11 @@ impl State {
 		})
 	}
 
-	/// Whether a build on `channel` should check again at `now`.
+	/// Whether a build on `channel` should check again at `now`: a day after the last check, or an
+	/// hour after one that was held.
 	fn due(&self, channel: &str, now: u64) -> bool {
-		self.channel.as_deref() != Some(channel) || a_day_since(self.checked_at, now)
+		let wait = if self.held.is_some() { HELD_RETRY } else { DAY };
+		self.channel.as_deref() != Some(channel) || passed(wait, self.checked_at, now)
 	}
 }
 
@@ -244,7 +266,7 @@ fn stale(path: &Path, now: SystemTime) -> bool {
 }
 
 /// The running binary as the update checks see it.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Running {
 	/// The user cache folder, which holds the state and the lock.
 	dir: PathBuf,
@@ -293,7 +315,9 @@ impl Running {
 	}
 
 	/// The line to print about updates, if any, noting in `state` that it was printed: once, that
-	/// this binary was updated; otherwise, at most once a day, that a newer release is available.
+	/// this binary was updated; otherwise, at most once a day, that the channel file and GitHub's
+	/// releases disagree about a newer release, or that a newer release is available. A channel file
+	/// behind GitHub is reported only once that lasts a day, since every release starts that way.
 	/// The version that was replaced leaves the update for the new binary to report, since it may
 	/// still be running when its own background check installs that binary.
 	fn report(&self, state: &mut State, now: u64) -> Option<String> {
@@ -305,13 +329,28 @@ impl Running {
 		{
 			return Some(format!("{} updated {} → {}.", brand::NAME, updated.from, updated.to));
 		}
+		let current = state.channel.as_deref() == Some(channel(&self.version));
+		if let Some(held) = state.held.as_ref().filter(|held| held.matters(&self.version)) {
+			let publishing = held.channel_behind() && !passed(CHANNEL_LAG, state.held_since, now);
+			if self.policy == UpdatePolicy::Off || !current || publishing || !a_day_since(state.noticed_at, now) {
+				return None;
+			}
+			let line = format!(
+				"{} stays at {}: {}.",
+				brand::NAME,
+				self.version,
+				printable_line(&held.to_string())
+			);
+			state.noticed_at = now;
+			return Some(line);
+		}
 		let notify = match self.policy {
 			UpdatePolicy::Notify => true,
 			UpdatePolicy::Auto => self.install != Install::Script || state.error.is_some(),
 			UpdatePolicy::Off => false,
 		};
 		let latest = state.latest.as_ref().filter(|latest| **latest > self.version)?;
-		if !notify || state.channel.as_deref() != Some(channel(&self.version)) || !a_day_since(state.noticed_at, now) {
+		if !notify || !current || !a_day_since(state.noticed_at, now) {
 			return None;
 		}
 		let line = format!(
@@ -408,8 +447,8 @@ pub(crate) fn background() {
 	}
 }
 
-/// One check, unless another one runs or ran less than a day ago; it records what it found, and
-/// failures, in the state.
+/// One check, unless another one runs or one ran too recently for [`State::due`]; it records what
+/// it found, and failures, in the state.
 fn check(fetch: &dyn Fetch, key: &str, running: &Running, now: SystemTime) {
 	if !running.checks() {
 		return;
@@ -425,6 +464,7 @@ fn check(fetch: &dyn Fetch, key: &str, running: &Running, now: SystemTime) {
 	let claimed = record(&running.dir, |state| {
 		if state.channel.as_deref() != Some(channel) {
 			state.latest = None;
+			state.held = None;
 		}
 		state.checked_at = started;
 		state.channel = Some(channel.to_owned());
@@ -432,36 +472,58 @@ fn check(fetch: &dyn Fetch, key: &str, running: &Running, now: SystemTime) {
 	if claimed.is_err() {
 		return;
 	}
-	let mut latest = None;
-	let mut updated = None;
-	let result = update(fetch, key, running, &mut latest, &mut updated);
+	let mut found = Found::default();
+	let result = update(fetch, key, running, &mut found);
 	let _ = record(&running.dir, |state| {
-		state.latest = latest.or(state.latest.take());
-		if updated.is_some() {
-			state.updated = updated;
+		if found.read {
+			if state.held != found.held {
+				state.held_since = started;
+			}
+			state.latest = found.latest;
+			state.held = found.held;
+		}
+		if found.updated.is_some() {
+			state.updated = found.updated;
 		}
 		state.error = result.err().map(|error| format!("{error:#}"));
 	});
 }
 
-/// Reads the newest release into `latest` and, with policy `auto` for a script install, installs
-/// it when newer, after checking its signature and digest, noting it in `updated`.
-fn update(
-	fetch: &dyn Fetch,
-	key: &str,
-	running: &Running,
-	latest: &mut Option<Version>,
-	updated: &mut Option<Updated>,
-) -> anyhow::Result<()> {
-	let newest = upgrade::latest(fetch, !running.version.pre.is_empty())?;
-	*latest = Some(newest.clone());
+/// What one check found.
+#[derive(Debug, Default)]
+struct Found {
+	/// The newest release, once GitHub's releases agreed with the channel file.
+	latest: Option<Version>,
+	/// Whether the channel file was read.
+	read: bool,
+	/// Why its version was not taken.
+	held: Option<Held>,
+	/// The update it installed.
+	updated: Option<Updated>,
+}
+
+/// Reads the newest release into `found` once GitHub's releases agree with the channel file and,
+/// with policy `auto` for a script install, installs it when newer, after checking its signature
+/// and digest. Without that agreement nothing is installed, so an unreachable GitHub holds updates.
+fn update(fetch: &dyn Fetch, key: &str, running: &Running, found: &mut Found) -> anyhow::Result<()> {
+	let pre = !running.version.pre.is_empty();
+	let channel = upgrade::latest(fetch, pre)?;
+	found.read = true;
+	let newest = match upgrade::confirm(fetch, pre, channel) {
+		Ok(newest) => newest,
+		Err(held) => {
+			found.held = Some(held);
+			return Ok(());
+		}
+	};
+	found.latest = Some(newest.clone());
 	if running.policy != UpdatePolicy::Auto || running.install != Install::Script || newest <= running.version {
 		return Ok(());
 	}
 	let release = upgrade::release(fetch, key, &newest)?;
 	let bytes = upgrade::download(fetch, &release)?;
 	upgrade::replace(&running.exe, &bytes, &release.version)?;
-	*updated = Some(Updated {
+	found.updated = Some(Updated {
 		from: running.version.clone(),
 		to: release.version,
 		exe: running.exe.to_string_lossy().into_owned(),
@@ -502,7 +564,7 @@ mod tests {
 	use clap::Parser as _;
 
 	use super::*;
-	use crate::upgrade::tests::{BINARY, KEY, Served, release_server, version};
+	use crate::upgrade::tests::{BINARY, GITHUB_LATEST, KEY, Served, channel_url, github, release_server, version};
 
 	const NOW: u64 = 1_800_000_000;
 
@@ -526,11 +588,31 @@ mod tests {
 		Ok(running(&dir.join("cache"), exe, policy, "2.0.0"))
 	}
 
-	/// Release 99.0.0 on the stable channel, with `binary` as this target's binary.
-	fn newer_release(binary: &[u8]) -> Served {
+	/// Release 99.0.0 on the stable channel, with `binary` as this target's binary and GitHub's
+	/// latest release `github`.
+	fn release_on_github(binary: &[u8], github_latest: Option<&str>) -> Served {
+		channel_and_github(binary, "99.0.0", github_latest)
+	}
+
+	/// Release 99.0.0, with `binary` as this target's binary, the stable channel naming `channel`
+	/// and GitHub's latest release `github_latest`.
+	fn channel_and_github(binary: &[u8], channel: &str, github_latest: Option<&str>) -> Served {
 		let mut served = release_server(binary);
-		served.bodies.push(("/latest".to_owned(), b"99.0.0\n".to_vec()));
 		served
+			.bodies
+			.push((channel_url("latest"), format!("{channel}\n").into_bytes()));
+		served.bodies.extend(github(github_latest, &[]));
+		served
+	}
+
+	/// Release 99.0.0 on the stable channel and on GitHub, with `binary` as this target's binary.
+	fn newer_release(binary: &[u8]) -> Served {
+		release_on_github(binary, Some("99.0.0"))
+	}
+
+	/// Whether `fetch` was asked for any file of a release, as opposed to the channels.
+	fn downloaded(fetch: &Served) -> bool {
+		asked(fetch).iter().any(|url| url.contains("/v99.0.0/"))
 	}
 
 	fn asked(fetch: &Served) -> Vec<String> {
@@ -780,6 +862,23 @@ mod tests {
 	}
 
 	#[test]
+	fn state_should_be_due_an_hour_after_a_held_check() {
+		let held = State {
+			checked_at: NOW,
+			channel: Some("latest".to_owned()),
+			held: Some(Held::Disagree {
+				pre: false,
+				channel: version("2.0.0"),
+				github: Some(version("2.1.0")),
+			}),
+			..State::default()
+		};
+
+		assert!(!held.due("latest", NOW + 60));
+		assert!(held.due("latest", NOW + 3600));
+	}
+
+	#[test]
 	fn state_should_round_trip_and_read_a_broken_file_as_empty() -> anyhow::Result<()> {
 		let dir = tempfile::tempdir()?;
 		let state = State {
@@ -998,7 +1097,7 @@ mod tests {
 			check(&fetch, KEY, running, at(NOW));
 
 			assert_eq!(fs::read(&running.exe)?, b"old");
-			assert_eq!(asked(&fetch).len(), 1, "it downloaded the release");
+			assert!(!downloaded(&fetch), "it downloaded the release");
 			let state = State::load(&running.dir);
 			assert_eq!((state.latest, state.updated), (Some(version("99.0.0")), None));
 		}
@@ -1010,7 +1109,7 @@ mod tests {
 		let dir = tempfile::tempdir()?;
 		let script = script_install(dir.path(), UpdatePolicy::Auto)?;
 		let mut pre = release_server(BINARY);
-		pre.bodies.push(("/latest".to_owned(), b"99.0.0-beta.1\n".to_vec()));
+		pre.bodies.push((channel_url("latest"), b"99.0.0-beta.1\n".to_vec()));
 
 		check(&pre, KEY, &script, at(NOW));
 
@@ -1076,6 +1175,145 @@ mod tests {
 		);
 		assert_eq!(State::load(&script.dir), State::default());
 		assert_eq!(fs::read(&script.exe)?, b"old");
+		Ok(())
+	}
+
+	#[test]
+	fn check_should_hold_an_update_github_disagrees_with_and_say_so_once_a_day() -> anyhow::Result<()> {
+		let dir = tempfile::tempdir()?;
+		let script = script_install(dir.path(), UpdatePolicy::Auto)?;
+		let fetch = release_on_github(BINARY, Some("98.0.0"));
+		let watch = |running: &Running| Watch {
+			running: running.clone(),
+			warning: None,
+		};
+
+		check(&fetch, KEY, &script, at(NOW));
+
+		assert_eq!(fs::read(&script.exe)?, b"old");
+		assert!(!downloaded(&fetch), "it downloaded a release GitHub does not name");
+		let state = State::load(&script.dir);
+		assert_eq!((state.latest, state.error), (None, None));
+		assert!(matches!(state.held, Some(Held::Disagree { .. })), "{:?}", state.held);
+		let notice =
+			"cuilo stays at 2.0.0: dl.cuilo.dev/latest names 99.0.0, but GitHub's newest stable release is 98.0.0.";
+		assert_eq!(watch(&script).settle(NOW + 60), [notice]);
+		assert_eq!(watch(&script).settle(NOW + 120), Vec::<String>::new());
+		let newer = running(&script.dir, script.exe.clone(), UpdatePolicy::Auto, "99.0.0");
+		assert_eq!(
+			watch(&newer).settle(NOW + DAY),
+			Vec::<String>::new(),
+			"it held a copy already there"
+		);
+
+		check(&newer_release(BINARY), KEY, &script, at(NOW + DAY));
+		assert_eq!(fs::read(&script.exe)?, BINARY, "it stayed held once the sources agreed");
+		assert_eq!(State::load(&script.dir).held, None);
+		Ok(())
+	}
+
+	#[test]
+	fn check_should_hold_updates_while_github_cannot_be_asked() -> anyhow::Result<()> {
+		let dir = tempfile::tempdir()?;
+		let script = script_install(dir.path(), UpdatePolicy::Auto)?;
+		let mut fetch = release_server(BINARY);
+		fetch.bodies.push((channel_url("latest"), b"99.0.0\n".to_vec()));
+		fetch
+			.refused
+			.push((GITHUB_LATEST.to_owned(), "the server answered HTTP 403".to_owned()));
+
+		check(&fetch, KEY, &script, at(NOW));
+
+		assert_eq!(fs::read(&script.exe)?, b"old");
+		assert!(!downloaded(&fetch));
+		let lines = Watch {
+			running: script.clone(),
+			warning: None,
+		}
+		.settle(NOW);
+		assert_eq!(lines.len(), 1);
+		assert!(
+			lines[0].starts_with("cuilo stays at 2.0.0: GitHub could not confirm the 99.0.0 that dl.cuilo.dev/latest names (GitHub's API answered HTTP 403"),
+			"{lines:?}"
+		);
+		Ok(())
+	}
+
+	#[test]
+	fn check_should_notice_a_channel_frozen_at_this_version_once_it_lasts_a_day() -> anyhow::Result<()> {
+		let dir = tempfile::tempdir()?;
+		let notify = script_install(dir.path(), UpdatePolicy::Notify)?;
+		let frozen = channel_and_github(BINARY, "2.0.0", Some("2.1.0"));
+		let watch = Watch {
+			running: notify.clone(),
+			warning: None,
+		};
+
+		check(&frozen, KEY, &notify, at(NOW));
+		assert_eq!(
+			watch.settle(NOW),
+			Vec::<String>::new(),
+			"it noticed a release still on its way"
+		);
+		check(&frozen, KEY, &notify, at(NOW + 3600));
+		assert_eq!(watch.settle(NOW + 3600), Vec::<String>::new());
+
+		check(&frozen, KEY, &notify, at(NOW + DAY));
+		assert_eq!(
+			watch.settle(NOW + DAY),
+			["cuilo stays at 2.0.0: dl.cuilo.dev/latest names 2.0.0, but GitHub's newest stable release is 2.1.0."]
+		);
+		Ok(())
+	}
+
+	#[test]
+	fn check_should_hold_quietly_while_a_release_reaches_the_channel_and_retry_within_an_hour() -> anyhow::Result<()> {
+		let dir = tempfile::tempdir()?;
+		let script = script_install(dir.path(), UpdatePolicy::Auto)?;
+		let publishing = channel_and_github(BINARY, "2.0.0", Some("99.0.0"));
+
+		check(&publishing, KEY, &script, at(NOW));
+
+		assert_eq!(fs::read(&script.exe)?, b"old");
+		assert!(
+			!downloaded(&publishing),
+			"it downloaded a release the channel does not name"
+		);
+		let state = State::load(&script.dir);
+		assert!(matches!(state.held, Some(Held::Disagree { .. })), "{:?}", state.held);
+		let watch = Watch {
+			running: script.clone(),
+			warning: None,
+		};
+		assert_eq!(
+			watch.settle(NOW + 60),
+			Vec::<String>::new(),
+			"it said the sources disagree"
+		);
+
+		check(&newer_release(BINARY), KEY, &script, at(NOW + 3600));
+		assert_eq!(fs::read(&script.exe)?, BINARY, "it waited a day after a held check");
+		Ok(())
+	}
+
+	#[test]
+	fn check_should_forget_a_release_a_held_check_no_longer_finds() -> anyhow::Result<()> {
+		let dir = tempfile::tempdir()?;
+		let notify = script_install(dir.path(), UpdatePolicy::Notify)?;
+		check(&newer_release(BINARY), KEY, &notify, at(NOW));
+		assert_eq!(State::load(&notify.dir).latest, Some(version("99.0.0")));
+
+		check(&channel_and_github(BINARY, "2.0.0", None), KEY, &notify, at(NOW + DAY));
+
+		let state = State::load(&notify.dir);
+		assert!(matches!(state.held, Some(Held::Disagree { .. })), "{:?}", state.held);
+		assert_eq!(state.latest, None);
+		let lines = Watch {
+			running: notify.clone(),
+			warning: None,
+		}
+		.settle(NOW + DAY);
+		assert_eq!(lines, Vec::<String>::new(), "it announced a release that was pulled");
 		Ok(())
 	}
 }

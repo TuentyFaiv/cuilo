@@ -1,0 +1,19 @@
+---
+source: crates/cuilo-core/tests/remove.rs
+expression: plan.report()
+---
+summary: remove site/theme
+changes:
+  - path: src/app.css
+    action: modify
+    diff: "@@ -1,4 +1,3 @@\n :root {\n   --text: black;\n-  --brand: red;\n }\n"
+  - path: src/theme/theme.ts
+    action: delete
+    diff: "@@ -1,1 +1,0 @@\n-export const theme = 'red';\n"
+removed:
+  - theme-ceca9750fb
+notes:
+  - path: cuilo.lock
+    message: "no pack requires `site` any more and the project has no pieces from it, so cuilo.lock drops it"
+next_steps:
+  - "Remove `clsx` from package.json if nothing else uses it; cuilo does not uninstall packages."

@@ -230,7 +230,7 @@ fn official_packs_should_be_available_without_loading() -> TestResult {
 
 #[test]
 fn official_resource_plan_should_add_error_and_list_dependencies() -> TestResult {
-	let dependencies = |package: &str| -> Result<Vec<String>, Box<dyn Error>> {
+	let planned = |package: &str| -> Result<(Vec<String>, Vec<String>), Box<dyn Error>> {
 		let dir = tempfile::tempdir()?;
 		fs::write(dir.path().join("package.json"), package)?;
 		let messages = session(
@@ -243,22 +243,31 @@ fn official_resource_plan_should_add_error_and_list_dependencies() -> TestResult
 		)?;
 		let report = &responses(&messages)[0]["result"]["report"];
 		assert_eq!(report["summary"], "add backend/resource (with error)");
-		Ok(
-			report["dependencies"]
+		let texts = |list: &Value, field: &str| -> Vec<String> {
+			list
 				.as_array()
-				.ok_or("no dependencies")?
-				.iter()
-				.filter_map(|dependency| dependency["name"].as_str().map(str::to_owned))
-				.collect(),
-		)
+				.into_iter()
+				.flatten()
+				.filter_map(|item| item[field].as_str().map(str::to_owned))
+				.collect()
+		};
+		Ok((
+			texts(&report["dependencies"], "name"),
+			texts(&report["notes"], "message"),
+		))
 	};
 
-	let with_vitest =
-		dependencies(r#"{"dependencies": {"hono": "4"}, "devDependencies": {"typescript": "5", "vitest": "4"}}"#)?;
-	let without = dependencies(r#"{"dependencies": {"hono": "4"}, "devDependencies": {"typescript": "5"}}"#)?;
+	let (with_vitest, notes) =
+		planned(r#"{"dependencies": {"hono": "4"}, "devDependencies": {"typescript": "5", "vitest": "4"}}"#)?;
+	let (without, no_notes) = planned(r#"{"dependencies": {"hono": "4"}, "devDependencies": {"typescript": "5"}}"#)?;
 
-	assert_eq!(with_vitest, ["zod", "vitest"]);
+	assert_eq!(with_vitest, ["zod"]);
+	assert!(
+		notes.iter().any(|note| note.starts_with("declares `vitest` as `4`")),
+		"{notes:?}"
+	);
 	assert_eq!(without, ["zod"]);
+	assert!(no_notes.iter().all(|note| !note.contains("vitest")), "{no_notes:?}");
 	Ok(())
 }
 
@@ -515,6 +524,183 @@ fn plan_apply_should_return_the_next_steps_to_relay() -> TestResult {
 	assert_eq!(
 		responses(&messages)[2]["result"]["next_steps"],
 		json!(["Mount `page2Routes`."])
+	);
+	Ok(())
+}
+
+#[test]
+fn read_only_calls_should_refuse_writes_and_run_no_ast_grep() -> TestResult {
+	let dir = project()?;
+	copy_dir(Path::new(&fixture_pack()), &dir.path().join("packs/v1"))?;
+	copy_dir(Path::new(&fixture_pack()), &dir.path().join("packs/v2"))?;
+	let manifest = dir.path().join("packs/v2/pack.toml");
+	fs::write(
+		&manifest,
+		fs::read_to_string(&manifest)?.replace("version = \"1.0.0\"", "version = \"1.1.0\"")
+			+ "\n[[migrations]]\nto = \"1.1.0\"\ndescription = \"cx is now cn\"\nfiles = [\"src/**/*.tsx\"]\nast_grep = \"migrations/1.1.0.yml\"\n",
+	)?;
+	fs::create_dir(dir.path().join("packs/v2/migrations"))?;
+	fs::write(
+		dir.path().join("packs/v2/migrations/1.1.0.yml"),
+		"id: cx-to-cn\nlanguage: tsx\nrule: { pattern: cx($$$A) }\nfix: cn($$$A)\n",
+	)?;
+	session(
+		dir.path(),
+		&[
+			request(1, "pack.add", json!({ "source": "./packs/v1" })),
+			request(
+				2,
+				"plan.create",
+				json!({ "pack": "sample", "piece": "component", "inputs": { "name": "UserCard" } }),
+			),
+			request(3, "plan.apply", json!({ "plan": 1 })),
+		],
+	)?;
+	fs::write(dir.path().join("src/app.tsx"), "const a = cx(b)\n")?;
+	let marker = dir.path().join("ast-grep-ran");
+	let user = UserConfig {
+		ast_grep: Some(cuilo_core::workspace::ExternalPatcher {
+			command: vec![
+				"/bin/sh".to_owned(),
+				"-c".to_owned(),
+				format!("touch '{}'", marker.display()),
+				"sh".to_owned(),
+			],
+		}),
+		..UserConfig::default()
+	};
+	let mut calls = cuilo_rpc::Calls::read_only(dir.path(), user.clone())?;
+
+	let update = calls.call("plan.update", json!({ "pack": "sample", "source": "./packs/v2" }));
+	let without_migrations = calls.call(
+		"plan.update",
+		json!({ "pack": "sample", "source": "./packs/v2", "migrate": false }),
+	);
+	let refused: Vec<_> = [
+		("plan.apply", json!({ "plan": 1 })),
+		("plan.verify", json!({ "plan": 1 })),
+		("history.undo", Value::Null),
+	]
+	.into_iter()
+	.map(|(method, params)| calls.call(method, params))
+	.collect();
+
+	let Err(update) = update else {
+		return Err("an update with an ast-grep migration should be rejected".into());
+	};
+	assert!(
+		update.data.is_some_and(|data| data.to_string().contains("read-only")),
+		"{}",
+		update.message
+	);
+	assert!(!marker.exists(), "a read-only session ran ast-grep");
+	assert!(without_migrations.is_ok(), "{without_migrations:?}");
+	for result in refused {
+		let Err(error) = result else {
+			return Err(format!("a read-only session should refuse it: {result:?}").into());
+		};
+		assert_eq!(error.code, -32001);
+		assert!(error.message.contains("read-only"), "{}", error.message);
+	}
+	assert_eq!(fs::read_to_string(dir.path().join("src/app.tsx"))?, "const a = cx(b)\n");
+
+	// The fake ast-grep is a shell script.
+	if cfg!(unix) {
+		let _ = cuilo_rpc::Calls::open(dir.path(), user)?
+			.call("plan.update", json!({ "pack": "sample", "source": "./packs/v2" }));
+		assert!(
+			marker.exists(),
+			"outside read-only mode, the configured ast-grep should run"
+		);
+	}
+	Ok(())
+}
+
+/// A project whose `app` pack requires `@acme/base` within `range`, with `acme-base` 1.3.0 in the `vendor` folder
+/// that `@acme` points to.
+fn requiring_project(range: &str) -> Result<tempfile::TempDir, Box<dyn Error>> {
+	let dir = project()?;
+	let files = [
+		("cuilo.json", r#"{"sources": {"@acme": "./vendor"}}"#.to_owned()),
+		(
+			"packs/app/pack.toml",
+			format!("schema_version = 1\nname = \"app\"\nversion = \"1.0.0\"\n[requires]\n\"@acme/base\" = \"{range}\"\n"),
+		),
+		(
+			"packs/app/pieces/card/piece.toml",
+			"schema_version = 1\nname = \"card\"\ntarget = \"src/app\"\n".to_owned(),
+		),
+		(
+			"packs/app/pieces/card/files/card.ts",
+			"export const card = 1;\n".to_owned(),
+		),
+		(
+			"vendor/packs/base/pack.toml",
+			"schema_version = 1\nname = \"acme-base\"\nversion = \"1.3.0\"\n".to_owned(),
+		),
+		(
+			"vendor/packs/base/pieces/button/piece.toml",
+			"schema_version = 1\nname = \"button\"\ntarget = \"src/base\"\n".to_owned(),
+		),
+		(
+			"vendor/packs/base/pieces/button/files/button.ts",
+			"export const button = 1;\n".to_owned(),
+		),
+	];
+	for (path, text) in files {
+		let file = dir.path().join(path);
+		fs::create_dir_all(file.parent().ok_or("no parent folder")?)?;
+		fs::write(file, text)?;
+	}
+	Ok(dir)
+}
+
+#[test]
+fn pack_add_should_list_what_each_requirement_resolved_to() -> TestResult {
+	let dir = requiring_project("^1.2")?;
+	let messages = session(
+		dir.path(),
+		&[
+			request(1, "pack.add", json!({ "source": "./packs/app" })),
+			request(2, "pack.list", Value::Null),
+			request(3, "pack.add", json!({ "source": "./vendor/packs/base" })),
+		],
+	)?;
+
+	let replies = responses(&messages);
+	let resolved = &replies[0]["result"]["resolved"];
+	assert_eq!(resolved.as_array().map(Vec::len), Some(1), "{resolved}");
+	assert_eq!(resolved[0]["by"], "app");
+	assert_eq!(resolved[0]["source"], "@acme/base");
+	assert_eq!(resolved[0]["range"], "^1.2");
+	assert_eq!(resolved[0]["pack"]["name"], "acme-base");
+	assert_eq!(resolved[0]["pack"]["version"], "1.3.0");
+	assert_eq!(resolved[0]["pack"]["source"], "@acme/base");
+	assert_eq!(resolved[0]["pack"]["signer"], Value::Null);
+	let listed: Vec<&str> = replies[1]["result"]
+		.as_array()
+		.ok_or("pack.list should return a list")?
+		.iter()
+		.filter_map(|pack| pack["name"].as_str())
+		.collect();
+	assert!(listed.contains(&"acme-base"), "{listed:?}");
+	assert_eq!(replies[2]["result"]["resolved"], json!([]));
+	Ok(())
+}
+
+#[test]
+fn pack_add_should_fail_when_a_requirement_does_not_resolve() -> TestResult {
+	let dir = requiring_project("^2")?;
+	let messages = session(
+		dir.path(),
+		&[request(1, "pack.add", json!({ "source": "./packs/app" }))],
+	)?;
+
+	let replies = responses(&messages);
+	assert_eq!(replies[0]["error"]["code"], -32000);
+	assert_eq!(
+		replies[0]["error"]["message"],
+		"`app 1.0.0` requires `@acme/base` ^2, but `@acme/base` offers only 1.3.0, the one version at `path:./vendor`; point its namespace at a source with a version in range, or at a `gh:` or `git:` repository with `@*` to choose among its tags"
 	);
 	Ok(())
 }

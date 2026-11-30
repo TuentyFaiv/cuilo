@@ -5,7 +5,7 @@ members = ["crates/*"]
 default-members = ["crates/cuilo", "crates/cuilo-core", "crates/cuilo-mcp", "crates/cuilo-packs", "crates/cuilo-rpc"]
 
 [workspace.package]
-version = "2.0.0-alpha.1"
+version = "2.0.0-alpha.2"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
@@ -14,10 +14,10 @@ repository = "https://github.com/TuentyFaiv/cuilo"
 homepage = "https://cuilo.dev"
 
 [workspace.dependencies]
-cuilo-core = { path = "crates/cuilo-core", version = "=2.0.0-alpha.1" }
-cuilo-packs = { path = "crates/cuilo-packs", version = "=2.0.0-alpha.1" }
-cuilo-mcp = { path = "crates/cuilo-mcp", version = "=2.0.0-alpha.1" }
-cuilo-rpc = { path = "crates/cuilo-rpc", version = "=2.0.0-alpha.1" }
+cuilo-core = { path = "crates/cuilo-core", version = "=2.0.0-alpha.2" }
+cuilo-packs = { path = "crates/cuilo-packs", version = "=2.0.0-alpha.2" }
+cuilo-mcp = { path = "crates/cuilo-mcp", version = "=2.0.0-alpha.2" }
+cuilo-rpc = { path = "crates/cuilo-rpc", version = "=2.0.0-alpha.2" }
 
 anyhow = "1.0.104"
 clap = { version = "4.6.7", features = ["derive"] }
@@ -30,13 +30,17 @@ semver = { version = "1.0.28", features = ["serde"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11.1"
+spdx = "0.13.4"
 tar = { version = "0.4.46", default-features = false }
 thiserror = "2.0.21"
 toml = "1.2.1"
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8.5"
 minisign-verify = "0.3.0"
-ureq = { version = "3.5.1", default-features = false, features = ["rustls-no-provider"] }
+# Pack authors' keys and signatures (`cuilo pack keygen`, `pack build --sign`); minisign-verify only verifies.
+minisign = "0.10.0"
+rpassword = "7.5.5"
+ureq ={ version = "3.5.1", default-features = false, features = ["rustls-no-provider"] }
 
 assert_cmd = "2.2.2"
 insta = { version = "1.49.0", features = ["yaml"] }

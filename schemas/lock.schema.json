@@ -42,7 +42,7 @@
           "additionalProperties": {
             "$ref": "#/$defs/Value"
           },
-          "description": "Resolved input values.",
+          "description": "Input values, defaults included, of the inputs that apply to `variant`; the piece's other inputs are left out.",
           "type": "object"
         },
         "pack": {
@@ -54,7 +54,7 @@
           "description": "Version of that pack it was generated with."
         },
         "patch": {
-          "description": "Regions the piece inserted into existing files.",
+          "description": "Regions the piece inserted into existing files, and the text there it relies on.",
           "items": {
             "$ref": "#/$defs/PatchRecord"
           },
@@ -103,6 +103,25 @@
       ],
       "type": "object"
     },
+    "Location": {
+      "additionalProperties": false,
+      "description": "Where a patch inserted a region, by the text on either side of it, which tells it apart from the same text\nelsewhere in the file; regions other patches inserted right next to it are left out.",
+      "properties": {
+        "after": {
+          "$ref": "#/$defs/Digest",
+          "description": "Hash of the two lines after the region, from it."
+        },
+        "before": {
+          "$ref": "#/$defs/Digest",
+          "description": "Hash of the two lines before the region, up to it."
+        }
+      },
+      "required": [
+        "before",
+        "after"
+      ],
+      "type": "object"
+    },
     "Name": {
       "pattern": "^[a-z](?:[a-z0-9]|-(?=[a-z0-9])){0,63}$",
       "type": "string"
@@ -111,13 +130,27 @@
       "additionalProperties": false,
       "description": "A pack the project uses.",
       "properties": {
+        "attested": {
+          "description": "GitHub repository, `owner/name`, whose attestation of the release tarball cuilo verified with `gh`, e.g.\n`acme/packs`; this version loads again only from an attested release tarball, and later versions need an\nattestation from the same repository.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "digest": {
           "$ref": "#/$defs/Digest",
-          "description": "SHA-256 of every file in the pack; a different hash for the same version is refused."
+          "description": "SHA-256 of every file in the pack, or of the registry items it was built from; a different hash for the same\nversion is refused."
         },
         "name": {
           "$ref": "#/$defs/Name",
           "description": "Name from its `pack.toml`."
+        },
+        "requires": {
+          "description": "The packs its `[requires]` names, each with the versions it accepts and the pack it resolved to, whose own\nrecord holds the version, digest and signer. A pack the project has no pieces from stays only while a pack\nrequires it.",
+          "items": {
+            "$ref": "#/$defs/RequiredPack"
+          },
+          "type": "array"
         },
         "signer": {
           "description": "Minisign key that signed it, as in the user config's `signing.keys`; later versions need the same key.",
@@ -145,22 +178,38 @@
       ],
       "type": "object"
     },
+    "PackRef": {
+      "description": "`@namespace/pack`, a pack in a namespace of the project's `sources`, or `official:<name>`, a pack built into cuilo.",
+      "pattern": "^(?:@[a-z](?:[a-z0-9]|-(?=[a-z0-9])){0,63}/[a-z](?:[a-z0-9]|-(?=[a-z0-9])){0,63}|official:[a-z](?:[a-z0-9]|-(?=[a-z0-9])){0,63})$",
+      "type": "string"
+    },
     "PatchRecord": {
       "additionalProperties": false,
-      "description": "A region a patch inserted, owned by its instance.",
+      "description": "The text one of the piece's patches inserted into an existing file, or found there and relies on.",
       "properties": {
         "file": {
           "$ref": "#/$defs/RelPath",
           "description": "Project-relative path of the edited file."
         },
         "inserted": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Location"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where the patch inserted the text; absent when the file already had it, so removing or updating the piece\nleaves it."
+        },
+        "region": {
           "$ref": "#/$defs/Digest",
-          "description": "Hash of the inserted text."
+          "description": "Hash of the text."
         }
       },
       "required": [
         "file",
-        "inserted"
+        "region"
       ],
       "type": "object"
     },
@@ -169,6 +218,30 @@
       "maxLength": 1024,
       "minLength": 1,
       "type": "string"
+    },
+    "RequiredPack": {
+      "additionalProperties": false,
+      "description": "A pack that another pack requires, and the pack it resolved to.",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/Name",
+          "description": "Name of the pack it resolved to."
+        },
+        "range": {
+          "$ref": "#/$defs/VersionRange",
+          "description": "The versions it accepts, e.g. `^1.2`; updates keep the pack within it."
+        },
+        "source": {
+          "$ref": "#/$defs/PackRef",
+          "description": "As the requiring pack's `[requires]` names it, e.g. `@acme/base` or `official:ui`."
+        }
+      },
+      "required": [
+        "source",
+        "range",
+        "name"
+      ],
+      "type": "object"
     },
     "SemVer": {
       "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-((?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$",
@@ -202,6 +275,10 @@
         }
       ],
       "description": "A value given to a piece input."
+    },
+    "VersionRange": {
+      "description": "Versions in Cargo's syntax, e.g. `^1.2`, `~1.2.3` or `>=1.0, <3`; a bare `1.2` means `^1.2`.",
+      "type": "string"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -216,7 +293,7 @@
       "type": "array"
     },
     "pack": {
-      "description": "Packs the project uses, pinned by content hash.",
+      "description": "Packs the project uses, pinned by content hash: those it generated pieces from, and the packs they require.",
       "items": {
         "$ref": "#/$defs/PackRecord"
       },

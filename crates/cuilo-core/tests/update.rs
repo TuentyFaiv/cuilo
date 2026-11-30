@@ -53,13 +53,22 @@ fn name() -> Values {
 
 /// A project with `pack`'s `page` piece applied.
 fn generated(pack: &Pack) -> Result<(tempfile::TempDir, Engine), Box<dyn Error>> {
+	generated_with(pack, &[])
+}
+
+/// A project with `files` and `pack`'s `page` piece applied.
+fn generated_with(pack: &Pack, files: &[(&str, &str)]) -> Result<(tempfile::TempDir, Engine), Box<dyn Error>> {
 	let dir = tempfile::tempdir()?;
 	fs::create_dir(dir.path().join("src"))?;
 	fs::write(dir.path().join("src/routes.ts"), ROUTES)?;
+	for (path, text) in files {
+		fs::write(dir.path().join(path), text)?;
+	}
 	let engine = open(dir.path())?;
 	let values = name();
 	engine.apply(engine.plan(&PieceRequest {
 		pack,
+		required: &[],
 		piece: "page",
 		inputs: &values,
 		variant: None,
@@ -74,6 +83,7 @@ fn generated(pack: &Pack) -> Result<(tempfile::TempDir, Engine), Box<dyn Error>>
 fn update(pack: &Pack, on_conflict: OnConflict) -> UpdateRequest<'_> {
 	UpdateRequest {
 		pack,
+		required: &[],
 		granted: None,
 		on_conflict,
 		force: false,
@@ -228,6 +238,7 @@ fn update_should_keep_the_import_style_the_piece_was_generated_with() -> TestRes
 	let values = name();
 	engine.apply(engine.plan(&PieceRequest {
 		pack: &old,
+		required: &[],
 		piece: "page",
 		inputs: &values,
 		variant: None,
@@ -426,6 +437,65 @@ fn update_should_replace_the_regions_old_patches_inserted() -> TestResult {
 	Ok(())
 }
 
+/// Version `version` of the `page` piece with `patches`.
+fn patching(version: &str, patches: &str) -> Result<Pack, Box<dyn Error>> {
+	let manifest = format!(
+		"schema_version = 1\nname = \"page\"\ntarget = \"src/pages\"\n[inputs.name]\ntype = \"string\"\nexample = \"MyPage\"\n{patches}"
+	);
+	pack(
+		version,
+		&[("my-page.ts", ORIGINAL)],
+		&[("pieces/page/piece.toml", &manifest)],
+	)
+}
+
+#[test]
+fn update_should_replace_the_region_it_inserted_and_not_the_same_text_elsewhere() -> TestResult {
+	let headings = "h1 {\n  color: red;\n}\nh2 {\n  margin: 0;\n}";
+	let block = |color: &str| {
+		format!(
+			"[[patches]]\nkind = \"css_block\"\nfile = \"src/app.css\"\nblock = [\"h2\"]\ndeclarations = [\"color: {color}\"]\n"
+		)
+	};
+	let old = patching("1.0.0", &block("red"))?;
+	let new = patching("1.1.0", &block("blue"))?;
+	let (dir, engine) = generated_with(&old, &[("src/app.css", headings)])?;
+	assert_eq!(
+		read(&dir, "src/app.css")?,
+		"h1 {\n  color: red;\n}\nh2 {\n  margin: 0;\n  color: red;\n}"
+	);
+
+	engine.apply(engine.plan_update(&update(&new, OnConflict::Refuse), &[old][..])?)?;
+
+	assert_eq!(
+		read(&dir, "src/app.css")?,
+		"h1 {\n  color: red;\n}\nh2 {\n  margin: 0;\n  color: blue;\n}"
+	);
+	Ok(())
+}
+
+#[test]
+fn update_should_keep_text_the_project_had_before_the_piece_relied_on_it() -> TestResult {
+	let anchor = |insert: &str| {
+		format!(
+			"[[patches]]\nkind = \"anchor\"\nfile = \"src/routes.ts\"\nanchor = \"// @cuilo:routes\"\nposition = \"before\"\ninsert = \"{insert}\"\n"
+		)
+	};
+	let mine = "export const routes = [\n\t{ path: '/home' },\n\t// @cuilo:routes\n];\n";
+	let old = patching("1.0.0", &anchor("{ path: '/my-page' },"))?;
+	let new = patching("1.1.0", &anchor("{ path: '/my-page', component: MyPage },"))?;
+	let (dir, engine) = generated_with(&old, &[("src/routes.ts", mine)])?;
+	assert_eq!(read(&dir, "src/routes.ts")?, mine);
+
+	engine.apply(engine.plan_update(&update(&new, OnConflict::Refuse), &[old][..])?)?;
+
+	assert_eq!(
+		read(&dir, "src/routes.ts")?,
+		"export const routes = [\n\t{ path: '/home' },\n\t{ path: '/home', component: Home },\n\t// @cuilo:routes\n];\n"
+	);
+	Ok(())
+}
+
 #[test]
 fn update_should_refuse_a_pack_the_project_does_not_use() -> TestResult {
 	let dir = tempfile::tempdir()?;
@@ -487,6 +557,7 @@ fn a_skipped_new_file_should_not_be_written_or_recorded() -> TestResult {
 	let values = name();
 	let mut plan = engine.plan(&PieceRequest {
 		pack: &pack,
+		required: &[],
 		piece: "page",
 		inputs: &values,
 		variant: None,
@@ -555,6 +626,34 @@ fn update_should_refuse_a_version_signed_by_another_key() -> TestResult {
 		matches!(unsigned, Err(EngineError::SignerChanged { actual: None, .. })),
 		"{unsigned:?}"
 	);
+	Ok(())
+}
+
+#[test]
+fn update_should_refuse_a_version_without_the_attestation_of_the_one_in_the_lockfile() -> TestResult {
+	let old = page("1.0.0", LONG)?.with_attestation("acme/packs");
+	let (_dir, engine) = generated(&old)?;
+	assert_eq!(engine.lockfile()?.packs[0].attested.as_deref(), Some("acme/packs"));
+	let moved = page("1.1.0", LONG)?.with_attestation("other/packs");
+	let unattested = page("1.1.0", LONG)?;
+	let attested = page("1.1.0", LONG)?.with_attestation("Acme/Packs");
+	let packs = [old];
+
+	let moved = engine.plan_update(&update(&moved, OnConflict::Refuse), &packs[..]);
+	let unattested = engine.plan_update(&update(&unattested, OnConflict::Refuse), &packs[..]);
+	let attested = engine.plan_update(&update(&attested, OnConflict::Refuse), &packs[..]);
+
+	assert_eq!(
+		moved.err().map(|error| error.to_string()).as_deref(),
+		Some(
+			"pack `site` was attested by the GitHub repository `acme/packs`, but this version is attested by `other/packs`"
+		)
+	);
+	assert!(
+		matches!(unattested, Err(EngineError::AttestationChanged { actual: None, .. })),
+		"{unattested:?}"
+	);
+	assert!(attested.is_ok(), "{attested:?}");
 	Ok(())
 }
 

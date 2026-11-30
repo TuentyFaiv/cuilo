@@ -33,7 +33,9 @@ pub struct ProjectConfig {
 	/// Default input values per piece.
 	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
 	pub defaults: BTreeMap<String, Values>,
-	/// Pack namespaces, e.g. `"@acme": "gh:acme/packs@v1.2.0"`, so `@acme/ui` names a pack in it.
+	/// Pack namespaces, e.g. `"@acme": "gh:acme/packs@v1.2.0"`, so `@acme/ui` names a pack in it. `@*` in place of
+	/// the tag of a `gh:` or `git:` repository, as in `"gh:acme/packs@*"`, lets cuilo choose among its version tags,
+	/// and `@acme/ui@v1.3.0` names one of them; packs from such a namespace must be signed by a key you trust.
 	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
 	pub sources: BTreeMap<String, String>,
 	/// Where `registry:` items go and how their imports read.
@@ -51,7 +53,8 @@ pub struct RegistryConfig {
 	/// Import aliases; unset ones use their defaults.
 	#[serde(default, skip_serializing_if = "RegistryAliases::is_empty")]
 	pub aliases: RegistryAliases,
-	/// Stylesheet that items' CSS variables go into, e.g. `src/app/globals.css`.
+	/// Stylesheet that items' CSS, CSS variables and Tailwind config go into, e.g. `src/app/globals.css`; when unset,
+	/// the `tailwind.css` of `components.json`, else the CSS file nearest the root that loads Tailwind.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub css: Option<RelPath>,
 	/// Keep `"use client"` directives, for projects with React Server Components.
@@ -183,6 +186,12 @@ pub struct SigningConfig {
 	/// Ids of keys whose signatures are refused even when valid, e.g. `"F7C5EF0A9B1D2E3C"`.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub revoked: Vec<String>,
+	/// Require a GitHub attestation from its repository for every pack but official ones, as `--require-attestation`
+	/// does: cuilo checks the attestation of a pack's release tarball with `gh attestation verify` before it uses it,
+	/// loads a `gh:` source from the release tarball of its tag, and refuses packs from folders, `git:`, registry items
+	/// and tarballs outside GitHub releases. Default `false`.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub attestations: bool,
 }
 
 impl SigningConfig {
@@ -341,7 +350,9 @@ impl UserConfig {
 	}
 }
 
-/// The user's cache folder: `$CUILO_CACHE_DIR`, else the OS cache folder.
+/// The user's cache folder: `$CUILO_CACHE_DIR`, else the OS cache folder. Never a relative folder, which would be
+/// inside whatever folder cuilo runs in: a relative `$CUILO_CACHE_DIR` gives none, which [`check_user_cache_dir`]
+/// reports, and a relative `$XDG_CACHE_HOME`, `$HOME` or `%LOCALAPPDATA%` is ignored.
 #[must_use]
 pub fn user_cache_dir() -> Option<PathBuf> {
 	let env = |name: &str| {
@@ -349,16 +360,41 @@ pub fn user_cache_dir() -> Option<PathBuf> {
 			.filter(|value| !value.is_empty())
 			.map(PathBuf::from)
 	};
-	env(&format!("{}CACHE_DIR", brand::ENV_PREFIX)).or_else(|| {
-		let base = if cfg!(windows) {
-			env("LOCALAPPDATA")
-		} else if cfg!(target_os = "macos") {
-			env("HOME").map(|home| home.join("Library/Caches"))
-		} else {
-			env("XDG_CACHE_HOME").or_else(|| env("HOME").map(|home| home.join(".cache")))
-		};
-		base.map(|base| base.join(brand::NAME))
-	})
+	if let Some(dir) = env(&cache_dir_var()) {
+		return dir.is_absolute().then_some(dir);
+	}
+	let absolute = |name: &str| env(name).filter(|dir| dir.is_absolute());
+	let base = if cfg!(windows) {
+		absolute("LOCALAPPDATA")
+	} else if cfg!(target_os = "macos") {
+		absolute("HOME").map(|home| home.join("Library/Caches"))
+	} else {
+		absolute("XDG_CACHE_HOME").or_else(|| absolute("HOME").map(|home| home.join(".cache")))
+	};
+	base.map(|base| base.join(brand::NAME))
+}
+
+/// `CUILO_CACHE_DIR`.
+fn cache_dir_var() -> String {
+	format!("{}CACHE_DIR", brand::ENV_PREFIX)
+}
+
+/// A `$CUILO_CACHE_DIR` that is a relative path, which cuilo refuses: the cache would be inside whatever folder cuilo
+/// runs in, such as a project, whose files could then stand in for what cuilo downloaded and checked.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error(
+	"`{}CACHE_DIR` is `{}`, a relative path, so cuilo's cache would be inside whatever folder it runs in; set it to a full path, or unset it to use the system's cache folder",
+	brand::ENV_PREFIX,
+	.0.display()
+)]
+pub struct RelativeCacheDir(pub PathBuf);
+
+/// Refuses a `$CUILO_CACHE_DIR` that is a relative path, which [`user_cache_dir`] never uses.
+pub fn check_user_cache_dir() -> Result<(), RelativeCacheDir> {
+	match std::env::var_os(cache_dir_var()).filter(|value| !value.is_empty()) {
+		Some(dir) if !Path::new(&dir).is_absolute() => Err(RelativeCacheDir(PathBuf::from(dir))),
+		_ => Ok(()),
+	}
 }
 
 fn parse_toml<T: serde::de::DeserializeOwned>(file: &str, bytes: &[u8]) -> Result<T, ConfigError> {

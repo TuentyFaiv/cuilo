@@ -1,0 +1,97 @@
+{
+  "$defs": {
+    "ListingSource": {
+      "additionalProperties": false,
+      "description": "Where a listed pack's versions are: a GitHub repository whose version tags each have a release, or a list of\ntarballs.",
+      "properties": {
+        "folder": {
+          "description": "With `github`, the pack's folder in the repository, which sets its tags as `cuilo pack publish` names them:\n`v1.2.0` at the top, `ui/v1.2.0` for `packs/ui`, and `<name>/v1.2.0` for any other folder.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "github": {
+          "description": "A GitHub repository, `owner/name`, whose version tags each have the release `cuilo pack publish` creates: the\ntarball `<name>-<version>.tar.gz` and its `.minisig`. Set this or `tarballs`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tarballs": {
+          "description": "`https://` URLs of `.tar.gz` or `.tgz` files, one per version, each with its signature at the same URL plus\n`.minisig`. Set this or `github`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "Name": {
+      "pattern": "^[a-z](?:[a-z0-9]|-(?=[a-z0-9])){0,63}$",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "A pack listed in the community directory, as its author writes it in `listings/<namespace>/<name>.toml`. What the\npack holds, such as its pieces and versions, is read from the pack itself, never from here.",
+  "properties": {
+    "description": {
+      "description": "One line about the pack, at most 300 characters of plain text.",
+      "type": "string"
+    },
+    "homepage": {
+      "description": "The pack's web page, an `https://` URL.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "license": {
+      "description": "SPDX license expression, the same as `license` in the pack's `pack.toml`, e.g. `MIT`.",
+      "type": "string"
+    },
+    "maintainers": {
+      "description": "GitHub logins of the people who may change this listing without a review, e.g. `[\"acme-dev\"]`; 1 to 10.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "name": {
+      "$ref": "#/$defs/Name",
+      "description": "The pack's `name` in its `pack.toml`, e.g. `acme-ui`; also the listing's file name. No two listings may list\npacks with the same name, and none may use an official pack's name."
+    },
+    "namespace": {
+      "description": "The GitHub user or organization that publishes the pack, in lowercase, e.g. `acme`; also the listing's folder.\nIt must be the owner of the source's GitHub repository, or the maintainer reviews the listing.",
+      "type": "string"
+    },
+    "schema_version": {
+      "description": "Format version; must be `1`.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "signer": {
+      "description": "The minisign public key that signs every version, e.g. `RWQ…`; the directory refuses a version without a\nvalid signature by it, and users' cuilo pins it. Changing it needs the maintainer's review.",
+      "type": "string"
+    },
+    "source": {
+      "$ref": "#/$defs/ListingSource",
+      "description": "Where the versions are."
+    }
+  },
+  "required": [
+    "schema_version",
+    "namespace",
+    "name",
+    "description",
+    "license",
+    "maintainers",
+    "signer",
+    "source"
+  ],
+  "title": "Listing",
+  "type": "object"
+}

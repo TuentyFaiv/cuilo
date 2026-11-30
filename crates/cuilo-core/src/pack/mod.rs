@@ -1,5 +1,7 @@
 //! Packs: loading and validating them, resolving inputs and rendering pieces.
 
+mod dependency;
+mod examples;
 mod inputs;
 mod render;
 
@@ -8,16 +10,19 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+pub(crate) use dependency::is_bare_python_version;
+pub use examples::{ExampleError, ExampleRender};
 pub use inputs::InputError;
 pub(crate) use inputs::resolve as resolve_inputs;
 pub use render::{MajorMismatch, RenderError};
 pub(crate) use render::{
-	RenderRequest, Rendered, RenderedFile, RenderedPatch, RenderedStep, own_targets, render, target,
+	RenderRequest, Rendered, RenderedFile, RenderedPatch, RenderedStep, TemplateContext, own_targets, render, target,
+	template_context, variant,
 };
 
 use crate::model::{
-	Dependency, Digest, Input, Locale, Name, PackManifest, PatchSpec, PieceManifest, RelPath, SCHEMA_VERSION, Targets,
-	Value, Variant, shared_alternative, words,
+	Dependency, Digest, Input, Locale, Name, PackManifest, PatchSpec, PieceManifest, RelPath, SCHEMA_VERSION,
+	StringDefault, Targets, Value, Variant, shared_alternative, words,
 };
 use crate::template::{self, Example, Expr, Replacer};
 
@@ -44,6 +49,7 @@ pub struct Pack {
 	source: Option<String>,
 	signature: Option<String>,
 	signer: Option<String>,
+	attested: Option<String>,
 	rules: BTreeMap<String, String>,
 }
 
@@ -107,10 +113,16 @@ pub enum PackError {
 impl Pack {
 	/// Loads a pack folder from disk.
 	pub fn load(dir: &Path) -> Result<Self, PackError> {
+		Self::from_files(Self::read_files(dir, &|_| false)?)
+	}
+
+	/// The files of the pack folder `dir` as [`Self::load`] reads them, with its limits, by `/`-separated path;
+	/// files and folders whose path `skip` accepts are left out.
+	pub fn read_files(dir: &Path, skip: &dyn Fn(&str) -> bool) -> Result<BTreeMap<String, Vec<u8>>, PackError> {
 		let mut files = BTreeMap::new();
 		let mut total = 0;
-		read_dir(dir, "", &mut files, &mut total)?;
-		Self::from_files(files)
+		read_dir(dir, "", skip, &mut files, &mut total)?;
+		Ok(files)
 	}
 
 	/// Builds a pack from its files, keyed by `/`-separated paths relative to the pack root.
@@ -166,6 +178,7 @@ impl Pack {
 			source: None,
 			signature,
 			signer: None,
+			attested: None,
 			rules,
 		};
 		pack.validate_links()?;
@@ -185,7 +198,8 @@ impl Pack {
 		self.source.as_deref()
 	}
 
-	/// SHA-256 of every file in the pack except its signature.
+	/// SHA-256 of every file in the pack except its signature, or of the source it was built from, for a pack
+	/// built in each project such as a registry item.
 	#[must_use]
 	pub fn digest(&self) -> Digest {
 		self.digest
@@ -219,6 +233,18 @@ impl Pack {
 		self
 	}
 
+	/// The same pack, pinned by `digest` instead of the hash of its files: for a pack that cuilo builds in each
+	/// project from a source every machine gets alike, such as a registry item. A signature covers the hash of the
+	/// files, so the pack keeps none.
+	#[must_use]
+	pub fn with_digest(mut self, digest: Digest) -> Self {
+		self.digest = digest;
+		self.signature = None;
+		self.signer = None;
+		self.attested = None;
+		self
+	}
+
 	/// The trusted public key whose signature was verified, if any; the whole key, since the 8-byte
 	/// key id minisign prints is only a label that any other key can carry.
 	#[must_use]
@@ -226,17 +252,39 @@ impl Pack {
 		self.signer.as_deref()
 	}
 
+	/// The same pack, its release tarball verified as attested by a workflow of the GitHub repository `repository`,
+	/// written `owner/name`.
+	#[must_use]
+	pub fn with_attestation(mut self, repository: impl Into<String>) -> Self {
+		self.attested = Some(repository.into());
+		self
+	}
+
+	/// The GitHub repository, `owner/name`, whose attestation of the pack's release tarball cuilo verified, if any.
+	#[must_use]
+	pub fn attested(&self) -> Option<&str> {
+		self.attested.as_deref()
+	}
+
 	/// Checks what pieces declare about each other and the pack.
 	fn validate_links(&self) -> Result<(), PackError> {
 		for piece in self.pieces.values() {
 			let file = format!("{PIECES_DIR}/{}/{PIECE_MANIFEST}", piece.manifest.name);
-			if let Some(missing) = piece
-				.manifest
-				.requires
-				.iter()
-				.find(|name| !self.pieces.contains_key(*name))
-			{
-				return Err(invalid(&file, &format!("requires unknown piece `{missing}`")));
+			for required in &piece.manifest.requires {
+				match required.pack() {
+					None if !self.pieces.contains_key(required.piece()) => {
+						return Err(invalid(&file, &format!("requires unknown piece `{required}`")));
+					}
+					Some(pack) if !self.manifest.requires.contains_key(pack) => {
+						return Err(invalid(
+							&file,
+							&format!(
+								"requires `{required}`, but `pack.toml` does not require the pack `{pack}`; add it to `[requires]` with the versions it accepts"
+							),
+						));
+					}
+					_ => {}
+				}
 			}
 			if !piece.manifest.dependencies.is_empty() && !self.manifest.permissions.dependencies {
 				return Err(invalid(
@@ -259,13 +307,15 @@ impl Pack {
 			return Err(names.join(" → "));
 		}
 		path.push(name);
-		for required in self
+		let local = self
 			.pieces
 			.get(name)
 			.map(|piece| piece.manifest.requires.as_slice())
 			.unwrap_or_default()
-		{
-			self.check_cycle(required, path)?;
+			.iter()
+			.filter(|required| required.pack().is_none());
+		for required in local {
+			self.check_cycle(required.piece(), path)?;
 		}
 		path.pop();
 		Ok(())
@@ -330,6 +380,12 @@ impl Piece {
 					.unwrap_or_else(|| format!("{DEFAULT_FILES_DIR}/{}", variant.name))
 			},
 		)
+	}
+
+	/// The template at `path` in the piece's folder, e.g. `files/svelte/card.svelte`.
+	#[must_use]
+	pub(crate) fn template(&self, path: &str) -> Option<&[u8]> {
+		self.templates.get(path).map(Vec::as_slice)
 	}
 
 	/// Templates in `dir`, keyed by path relative to `dir`.
@@ -431,7 +487,8 @@ impl Piece {
 			}
 		}
 		for dir in &dirs {
-			if self.templates_in(dir).next().is_none() && manifest.patches.is_empty() {
+			let other_work = !manifest.patches.is_empty() || !manifest.steps.is_empty() || !manifest.dependencies.is_empty();
+			if self.templates_in(dir).next().is_none() && !other_work {
 				return Err(invalid(file, &format!("template folder `{dir}` is empty or missing")));
 			}
 		}
@@ -456,9 +513,19 @@ impl Piece {
 			}
 			when.map_or(Ok(()), check_when)
 		};
+		for (name, input) in &manifest.inputs {
+			check_limits(&format!("input `{name}`"), input.variants(), None)?;
+		}
+		validate_derived_defaults(file, manifest)?;
+		let mut step_ids = BTreeSet::new();
 		for step in &manifest.steps {
 			if step.text.trim().is_empty() {
 				return Err(invalid(file, "a step has no text"));
+			}
+			if let Some(id) = &step.id
+				&& !step_ids.insert(id)
+			{
+				return Err(invalid(file, &format!("two steps have the id `{id}`")));
 			}
 			check_limits("a step", &step.variants, step.when.as_deref())?;
 		}
@@ -542,9 +609,59 @@ fn validate_pack_manifest(manifest: &PackManifest) -> Result<(), PackError> {
 	Ok(())
 }
 
-/// Checks a piece's translations: each translates text the piece has, and names inputs it declares.
+/// Checks the inputs whose default derives from another: that one is another string input whose own default is not
+/// derived, and it applies to every variant the derived one does.
+fn validate_derived_defaults(file: &str, manifest: &PieceManifest) -> Result<(), PackError> {
+	for (name, input) in &manifest.inputs {
+		let Some(derived) = input.derived_default() else {
+			continue;
+		};
+		let fail = |reason: &str| {
+			invalid(
+				file,
+				&format!("input `{name}` derives its default from `{}`, {reason}", derived.from),
+			)
+		};
+		let source = manifest.inputs.get(&derived.from).filter(|_| derived.from != *name);
+		let Some(source) = source else {
+			return Err(fail("which is not another input of the piece"));
+		};
+		if !matches!(source, Input::String { .. }) {
+			return Err(fail("which is not a string input"));
+		}
+		if source.derived_default().is_some() {
+			return Err(fail("whose own default is derived"));
+		}
+		let covered = source.variants().is_empty()
+			|| (!input.variants().is_empty()
+				&& input
+					.variants()
+					.iter()
+					.all(|variant| source.variants().contains(variant)));
+		if !covered {
+			return Err(fail("which does not apply to every variant this input does"));
+		}
+	}
+	Ok(())
+}
+
+/// Checks a piece's translations: each translates text the piece has, and names inputs and steps it declares.
 fn validate_piece_translations(file: &str, manifest: &PieceManifest) -> Result<(), PackError> {
 	for (locale, translation) in &manifest.translations {
+		for (id, text) in &translation.steps {
+			if !manifest.steps.iter().any(|step| step.id.as_ref() == Some(id)) {
+				return Err(invalid(
+					file,
+					&format!("translation `{locale}` translates unknown step `{id}`; give the step `id = \"{id}\"`"),
+				));
+			}
+			if text.trim().is_empty() {
+				return Err(invalid(
+					file,
+					&format!("translation `{locale}` gives step `{id}` an empty text"),
+				));
+			}
+		}
 		check_translated(
 			file,
 			locale,
@@ -662,32 +779,49 @@ fn validate_patch_files(file: &str, patches: &[PatchSpec]) -> Result<(), PackErr
 	}
 }
 
-/// Names and versions end up as package-manager arguments, so only plain characters are allowed.
+/// Names and versions end up as package-manager arguments, so only plain characters are allowed, in the syntax of
+/// the package's registry.
 fn validate_dependency(file: &str, dependency: &Dependency) -> Result<(), PackError> {
 	let plain = |text: &str, max: usize, extra: &str| {
 		(1..=max).contains(&text.len())
 			&& !text.starts_with(['-', '.'])
 			&& text.chars().all(|c| c.is_ascii_alphanumeric() || extra.contains(c))
 	};
-	if !plain(&dependency.name, 214, "@/._-") {
+	let Dependency {
+		ecosystem,
+		name,
+		version,
+		..
+	} = dependency;
+	if !plain(name, 214, "@/._-") {
 		return Err(invalid(
 			file,
-			&format!("dependency name `{}` is not a plain package name", dependency.name),
+			&format!("dependency name `{name}` is not a plain package name"),
+		));
+	}
+	if let Some(rule) = dependency::name_rule(*ecosystem, name) {
+		return Err(invalid(
+			file,
+			&format!("dependency name `{name}` is not a package name of its registry: {rule}"),
 		));
 	}
 	if let Some(feature) = dependency.features.iter().find(|feature| !plain(feature, 64, "-_")) {
 		return Err(invalid(
 			file,
-			&format!("dependency `{}` has an invalid feature `{feature}`", dependency.name),
+			&format!("dependency `{name}` has an invalid feature `{feature}`"),
 		));
 	}
-	if !plain(&dependency.version, 64, ".^~<>=*,| +-_") {
+	let rule = if plain(version, 64, ".^~<>=!*,| +-_") && version.trim() == version {
+		dependency::version_rule(*ecosystem, version)
+	} else {
+		Some(
+			"use up to 64 letters, digits, spaces and `.^~<>=!*,|+-_`, not starting with `-` or `.` and without a space at either end",
+		)
+	};
+	if let Some(rule) = rule {
 		return Err(invalid(
 			file,
-			&format!(
-				"dependency `{}` has an invalid version `{}`",
-				dependency.name, dependency.version
-			),
+			&format!("dependency `{name}` has an invalid version `{version}`: {rule}"),
 		));
 	}
 	Ok(())
@@ -716,13 +850,9 @@ fn validate_input(file: &str, name: &str, input: &Input) -> Result<(), PackError
 			if multi_word && words(example).concat().len() != example.chars().filter(|c| c.is_alphanumeric()).count() {
 				return Err(invalid(file, &format!("input `{name}` example must be an identifier")));
 			}
-			if let Some(default) = default {
-				inputs::resolve(
-					&BTreeMap::from([(name.to_owned(), input.clone())]),
-					&BTreeMap::from([(name.to_owned(), Value::String(default.clone()))]),
-					&crate::model::Stack::default(),
-				)
-				.map_err(|error| invalid(file, &format!("default: {error}")))?;
+			if let Some(StringDefault::Text(default)) = default {
+				inputs::check(name, input, &Value::String(default.clone()))
+					.map_err(|error| invalid(file, &format!("default: {error}")))?;
 			}
 		}
 		Input::Bool {
@@ -759,6 +889,7 @@ fn validate_input(file: &str, name: &str, input: &Input) -> Result<(), PackError
 fn read_dir(
 	root: &Path,
 	prefix: &str,
+	skip: &dyn Fn(&str) -> bool,
 	files: &mut BTreeMap<String, Vec<u8>>,
 	total: &mut u64,
 ) -> Result<(), PackError> {
@@ -791,12 +922,15 @@ fn read_dir(
 		} else {
 			format!("{prefix}/{name}")
 		};
+		if skip(&relative) {
+			continue;
+		}
 		let kind = entry.file_type().map_err(io(&path))?;
 		if kind.is_symlink() {
 			return Err(PackError::Symlink(path));
 		}
 		if kind.is_dir() {
-			read_dir(root, &relative, files, total)?;
+			read_dir(root, &relative, skip, files, total)?;
 			continue;
 		}
 		let size = entry.metadata().map_err(io(&path))?.len();
@@ -932,6 +1066,43 @@ mod tests {
 	}
 
 	#[test]
+	fn from_files_should_take_pieces_of_required_packs_only_when_pack_toml_requires_them() {
+		let mut required = pack_with(&[piece("a", "requires = [\"@acme/base/button\"]\n")]);
+		required.insert(
+			"pack.toml".to_owned(),
+			format!("{PACK}[requires]\n\"@acme/base\" = \"^1.2\"\n").into_bytes(),
+		);
+		let missing = pack_with(&[piece("a", "requires = [\"@acme/base/button\"]\n")]);
+
+		let pack = Pack::from_files(required).unwrap();
+
+		assert_eq!(pack.manifest().requires.len(), 1);
+		assert_eq!(
+			pack.piece("a").unwrap().manifest().requires[0].to_string(),
+			"@acme/base/button"
+		);
+		assert!(
+			error(missing).contains("does not require the pack `@acme/base`"),
+			"the pack must require `@acme/base`"
+		);
+	}
+
+	#[test]
+	fn from_files_should_reject_requirements_that_are_not_namespaces_or_official_packs() {
+		for (text, expected) in [
+			(
+				"[requires]\n\"./base\" = \"^1\"\n",
+				"`@namespace/pack` or `official:<name>`",
+			),
+			("[requires]\n\"@acme/base\" = \"one\"\n", "not a version range"),
+		] {
+			let files = files(&[("pack.toml", &format!("{PACK}{text}"))]);
+
+			assert!(error(files).contains(expected), "{text}");
+		}
+	}
+
+	#[test]
 	fn from_files_should_reject_required_cycles() {
 		let files = pack_with(&[piece("a", "requires = [\"b\"]\n"), piece("b", "requires = [\"a\"]\n")]);
 
@@ -950,6 +1121,100 @@ mod tests {
 		);
 
 		assert!(error(files).contains("not a plain package name"));
+	}
+
+	/// Why a pack whose piece adds the `ecosystem` package `name` at `version` fails to load, if it does.
+	fn dependency_error(ecosystem: &str, name: &str, version: &str) -> Option<String> {
+		let mut files = pack_with(&[piece(
+			"a",
+			&format!("[[dependencies]]\necosystem = \"{ecosystem}\"\nname = \"{name}\"\nversion = \"{version}\"\n"),
+		)]);
+		files.insert(
+			"pack.toml".to_owned(),
+			format!("{PACK}[permissions]\ndependencies = true\n").into_bytes(),
+		);
+		Pack::from_files(files).err().map(|error| error.to_string())
+	}
+
+	#[test]
+	fn from_files_should_reject_a_python_version_that_would_join_the_name() {
+		for (name, version) in [
+			("ev", "il>=1"),
+			("request", "s==2.0"),
+			("httpx", " >=0.28"),
+			("httpx", "0.28,<1"),
+		] {
+			let error = dependency_error("pypi", name, version);
+
+			assert!(
+				error
+					.as_deref()
+					.is_some_and(|error| error.contains(&format!("dependency `{name}` has an invalid version"))),
+				"{name} {version}: {error:?}"
+			);
+		}
+		for version in [
+			">=0.28",
+			"~=2.2",
+			"==1.4.*",
+			">=1.0, !=1.6.3",
+			"< 2",
+			"===1.0",
+			"0.28.1",
+			"1!2.0.post1",
+		] {
+			assert_eq!(dependency_error("pypi", "httpx", version), None, "{version}");
+		}
+	}
+
+	#[test]
+	fn from_files_should_reject_names_and_versions_their_registry_reads_differently() {
+		for (ecosystem, name, version) in [
+			("npm", "evil@1", "^1"),
+			("npm", "@evil", "^1"),
+			("npm", "@evil/x/y", "^1"),
+			("cargo", "evil@1", "1"),
+			("cargo", "serde", "il"),
+			("pypi", "evil/x", ">=1"),
+			("pypi", "ev_", ">=1"),
+			("go", "github.com/evil/x@v1", "v1.0.0"),
+			("go", "uuid", "v1.6.0"),
+			("go", "github.com/google/uuid", "latest"),
+			("go", "github.com/google/uuid", "1.6.0"),
+			("pub", "Material-UI", "^1.1.0"),
+			("pub", "material_ui", "il"),
+			("rubygems", "evil/x", "~> 1.2"),
+			("rubygems", "rails", "il"),
+			("packagist", "laravel", "^3.0"),
+			("packagist", "evil/x/y", "^3.0"),
+		] {
+			assert!(
+				dependency_error(ecosystem, name, version).is_some(),
+				"{ecosystem} {name} {version}"
+			);
+		}
+		for (ecosystem, name, version) in [
+			("npm", "@testing-library/svelte", "^5.2"),
+			("npm", "lodash", "latest"),
+			("npm", "drizzle-orm", ">=0.45 <1 || 2.x"),
+			("cargo", "serde_json", "1"),
+			("cargo", "sqlx", ">=0.4, <0.6"),
+			("go", "github.com/google/uuid", "v1.6.0"),
+			("go", "gorm.io/driver/postgres", "v0.0.0-20210101000000-abcdef123456"),
+			("pub", "material_ui", "^1.1.0"),
+			("pub", "drift", ">=2.20.0 <3.0.0"),
+			("pub", "drift", "any"),
+			("rubygems", "rails", "~> 7.1"),
+			("rubygems", "rails", ">= 7.0, < 8"),
+			("rubygems", "rails", "7.1.0.rc1"),
+			("packagist", "monolog/monolog", "^3.0"),
+		] {
+			assert_eq!(
+				dependency_error(ecosystem, name, version),
+				None,
+				"{ecosystem} {name} {version}"
+			);
+		}
 	}
 
 	#[test]
@@ -1169,6 +1434,105 @@ mod tests {
 			let message = error(files(&[("pieces/thing/piece.toml", &format!("{PIECE}{extra}"))]));
 			assert!(message.contains(expected), "{extra}: {message}");
 		}
+	}
+
+	/// The errors loading `PIECE` with `extra` and variants `kmp` and `swift` gives, one per entry of `cases`.
+	fn piece_errors(cases: &[(&str, &str)]) {
+		for (extra, expected) in cases {
+			let piece = format!(
+				"{PIECE}{extra}\n[[variants]]\nname = \"kmp\"\nfiles = \"files\"\n[[variants]]\nname = \"swift\"\nfiles = \"files\"\n"
+			);
+			let message = error(files(&[("pieces/thing/piece.toml", &piece)]));
+			assert!(message.contains(expected), "{extra}: {message}");
+		}
+	}
+
+	#[test]
+	fn from_files_should_check_the_variants_an_input_applies_to() {
+		piece_errors(&[(
+			"[inputs.package]\ntype = \"string\"\ndefault = \"x\"\nvariants = [\"kmp\", \"compose\"]\n",
+			"input `package` names unknown variant `compose`",
+		)]);
+		let without_variants = format!("{PIECE}[inputs.app]\ntype = \"string\"\ndefault = \"x\"\nvariants = [\"swift\"]\n");
+		assert!(
+			error(files(&[("pieces/thing/piece.toml", &without_variants)]))
+				.contains("input `app` names unknown variant `swift`")
+		);
+	}
+
+	#[test]
+	fn from_files_should_check_derived_defaults() {
+		let derived = |from: &str, variants: &str| {
+			format!(
+				"[inputs.plural]\ntype = \"string\"\ndefault = {{ from = \"{from}\", transform = \"plural\" }}\n{variants}"
+			)
+		};
+		let only_kmp = "[inputs.app]\ntype = \"string\"\ndefault = \"x\"\nvariants = [\"kmp\"]\n";
+		piece_errors(&[
+			(
+				&derived("missing", ""),
+				"input `plural` derives its default from `missing`, which is not another input",
+			),
+			(
+				&derived("plural", ""),
+				"derives its default from `plural`, which is not another input",
+			),
+			(
+				&format!("{}[inputs.tests]\ntype = \"bool\"\n", derived("tests", "")),
+				"derives its default from `tests`, which is not a string input",
+			),
+			(
+				&format!("{}{}", derived("app", ""), only_kmp),
+				"derives its default from `app`, which does not apply to every variant this input does",
+			),
+			(
+				&format!(
+					"{}[inputs.other]\ntype = \"string\"\ndefault = {{ from = \"name\", transform = \"plural\" }}\n",
+					derived("other", "")
+				),
+				"derives its default from `other`, whose own default is derived",
+			),
+			(
+				"[inputs.plural]\ntype = \"string\"\ndefault = { from = \"name\", transform = \"singular\" }\n",
+				"unknown variant `singular`",
+			),
+			(
+				"[inputs.plural]\ntype = \"string\"\ndefault = { from = \"name\" }\n",
+				"missing field `transform`",
+			),
+		]);
+		let fine = format!(
+			"{PIECE}{}{only_kmp}\n[[variants]]\nname = \"kmp\"\nfiles = \"files\"\n",
+			derived("app", "variants = [\"kmp\"]\n")
+		);
+		assert!(Pack::from_files(files(&[("pieces/thing/piece.toml", &fine)])).is_ok());
+	}
+
+	#[test]
+	fn from_files_should_check_step_ids_and_their_translations() {
+		let step = |id: &str| format!("[[steps]]\nid = \"{id}\"\ntext = \"Mount `MyThing`.\"\n");
+		let translated = |id: &str, text: &str| format!("[translations.es-mx.steps]\n{id} = \"{text}\"\n");
+		for (extra, expected) in [
+			(
+				format!("{}{}", step("mount"), step("mount")),
+				"two steps have the id `mount`",
+			),
+			(
+				format!("{}{}", translated("wire", "Conecta."), step("mount")),
+				"translation `es-mx` translates unknown step `wire`; give the step `id = \"wire\"`",
+			),
+			(
+				format!("{}{}", translated("mount", " "), step("mount")),
+				"translation `es-mx` gives step `mount` an empty text",
+			),
+			(step("Mount"), "`Mount` must be 1-64 lowercase letters"),
+		] {
+			let piece = format!("{PIECE}{extra}");
+			let message = error(files(&[("pieces/thing/piece.toml", &piece)]));
+			assert!(message.contains(expected), "{extra}: {message}");
+		}
+		let fine = format!("{PIECE}{}{}", translated("mount", "Monta `MyThing`."), step("mount"));
+		assert!(Pack::from_files(files(&[("pieces/thing/piece.toml", &fine)])).is_ok());
 	}
 
 	#[test]

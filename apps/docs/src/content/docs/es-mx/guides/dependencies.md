@@ -4,7 +4,7 @@ title: Paquetes que necesita una pieza
 description: Cómo los planes listan los paquetes que importa una pieza, y cómo cuilo ofrece agregarlos con el gestor de paquetes de tu proyecto.
 ---
 
-Una pieza puede nombrar los paquetes que importa su código, como `clsx` para un componente o `zod` para un recurso. cuilo los lista en el plan y, después de aplicar, te ofrece el comando que agrega los que faltan con el gestor de paquetes de tu proyecto.
+Una pieza puede nombrar los paquetes que importa su código, como `clsx` para un componente o `zod` para un recurso. cuilo lista en el plan los que le faltan a tu proyecto y, después de aplicar, te ofrece el comando que los agrega con el gestor de paquetes de tu proyecto.
 
 ## En el plan
 
@@ -17,6 +17,19 @@ Packages to add (offered after applying; --install adds them without asking):
   pypi     httpx >=0.28
   pypi     pytest >=8 (dev)
 ```
+
+Los paquetes que el proyecto ya declara se quedan fuera, así que sus versiones nunca cambian. En `package.json` y `Cargo.toml`, cuilo también compara versiones: cuando un requisito que declara el proyecto no permite ninguna versión del rango de la pieza, el plan lo dice en sus notas en lugar de ofrecer el paquete. Aquí el proyecto declara Vitest 4 y la pieza está escrita para Vitest 5:
+
+```text
+Packages to add (offered after applying; --install adds them without asking):
+  npm      zod ^4.1
+Notes:
+  package.json: declares `vitest` as `^4.1.0`, but the piece is written for `^5.1`; cuilo leaves it as it is, so check the generated code against your version
+```
+
+cuilo lee los rangos de npm (`^`, `~`, comparaciones, rangos con `x`, rangos con guion y `||`) y los requisitos de Cargo, y revisa si alguna versión cumple los dos, así que `^5.0.0-next.1` y `>=4` coinciden en `5.0.0`. No dice nada cuando no puede leer un requisito, como `latest`, `workspace:*` o una dependencia de git.
+
+Cuando un paquete aparece en varias secciones, como `peerDependencies` y `devDependencies`, cuilo revisa cada rango, y la nota nombra los que no encajan. La versión instalada sale de uno de ellos, y cada gestor de paquetes elige distinto. Así, un rango amplio en `peerDependencies` como `>=4` no esconde un `^4.2.0` en `devDependencies` ante una pieza escrita para `^5`. En `pyproject.toml`, `go.mod`, `pubspec.yaml`, `Gemfile` y `composer.json`, un paquete declarado se queda fuera sin comparar versiones.
 
 Una actualización lista los paquetes que agrega la nueva versión. Consulta [Actualiza el código generado](/es-mx/guides/updates/).
 
@@ -47,14 +60,7 @@ Add the packages with:
   bun add clsx@^2.1
 ```
 
-Los paquetes que el proyecto ya declara se omiten, así que sus versiones nunca cambian. Aquí `httpx` ya está en `pyproject.toml`, así que solo queda `pytest`:
-
-```text
-Add the packages with:
-  uv add --dev 'pytest>=8'
-```
-
-Cuando todos los paquetes ya están declarados, cuilo no pregunta nada.
+cuilo vuelve a revisar los paquetes declarados antes de armar el comando, así que también se omite un paquete que se agregó al proyecto entre el plan y la aplicación. Cuando todos los paquetes ya están declarados, cuilo no pregunta nada.
 
 ## Elige sin que cuilo pregunte
 
@@ -63,6 +69,14 @@ Cuando todos los paquetes ya están declarados, cuilo no pregunta nada.
 | `--install`    | Ejecuta el comando después de aplicar, sin preguntar |
 | `--no-install` | Nunca lo ofrece                                      |
 | ninguna        | Pregunta en una terminal; si no, imprime el comando  |
+
+Los gestores de paquetes pueden ejecutar código que controla el proyecto, como su `.pnpmfile.cjs`, `yarnPath`, Gemfile, `setup.py` o los scripts de composer, así que cuilo solo los ejecuta en un proyecto en el que [confías](/es-mx/guides/formatters-and-trust/). En una terminal, pregunta una vez y recuerda la respuesta. Con `--no-input`, con `--json` o en un proyecto que rechazaste, `--install` se detiene antes de aplicar nada:
+
+```text
+Nothing was changed: adding the packages runs the project's package managers, which can run code the project controls (its .pnpmfile.cjs, yarnPath, Gemfile, setup.py, composer scripts…) as you, so --install runs only in a trusted project; trust it with `cuilo trust`, or add the packages yourself.
+```
+
+Ejecuta antes [`cuilo trust`](/es-mx/reference/cli/trust/), o quita `--install` y ejecuta tú el comando que imprime. cuilo sale con el código `2`.
 
 Con `--install`, cuilo imprime cada comando antes de ejecutarlo desde la raíz del proyecto:
 
@@ -75,6 +89,12 @@ Si el comando falla, los archivos generados se quedan aplicados, y cuilo sale co
 
 ```text
 error: `bun add clsx@^2.1` failed (exit status: 1); the generated files are applied, so add the packages yourself
+```
+
+El gestor de paquetes se ejecuta con tu entorno, así que aplica tu configuración de registros. cuilo lo inicia desde la primera carpeta absoluta de tu `PATH` que lo tiene; en Windows, así encuentra los archivos `.cmd` de npm, pnpm y Yarn. Un comando que tarda más de 15 minutos se detiene, también con el código de salida `1`:
+
+```text
+error: `bun add clsx@^2.1` was still running after 15 minutes, so cuilo stopped it; the generated files are applied, so add the packages yourself
 ```
 
 Con `--json`, el resultado tiene un objeto `install` con los comandos (`commands`), los paquetes que ya están (`present`), los que hay que agregar a mano (`manual`) y si los comandos se ejecutaron (`ran`).

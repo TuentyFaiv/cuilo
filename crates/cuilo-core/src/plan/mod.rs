@@ -5,6 +5,7 @@ mod merge;
 mod permissions;
 mod review;
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde::Serialize;
@@ -12,27 +13,62 @@ use serde::Serialize;
 pub(crate) use diff::origin_line;
 pub use merge::OnConflict;
 pub(crate) use merge::{Labels, merge};
-pub(crate) use permissions::is_forbidden_in;
+pub(crate) use permissions::{is_forbidden, is_forbidden_in};
 pub use review::{Hunk, Pick, SelectError, Selection};
 
-use crate::model::{Dependency, Digest, Permissions, RelPath};
+use crate::model::{Dependency, Digest, Ecosystem, Name, Permissions, RelPath};
+use crate::policy::{Policy, Violation};
 use crate::template;
-use crate::workspace::{Instance, PackRecord, Workspace, WorkspaceError};
+use crate::workspace::{Instance, Lockfile, PackRecord, Workspace, WorkspaceError};
 
 /// A plan still being built; it cannot be applied.
 #[derive(Debug, Default)]
 pub struct Draft {
 	proposals: Vec<Proposal>,
 	problems: Vec<Problem>,
+	/// The packs whose pieces write each path; a path without an entry is the plan's own pack's.
+	writers: BTreeMap<RelPath, BTreeSet<Name>>,
+	/// The packs whose pieces import each package; a package without an entry is the plan's own pack's.
+	importers: BTreeMap<(Ecosystem, String), BTreeSet<Name>>,
+	/// The pack the plan comes from, whose rules are the plan's.
+	main: Option<Name>,
+	/// What the other packs whose pieces the plan adds declare, by name.
+	others: BTreeMap<Name, Permissions>,
+	/// The team policy the plan must keep.
+	policy: Policy,
+	/// Files the plan's patches edit.
+	patched: BTreeSet<RelPath>,
 }
 
-/// Something the user should know about a plan that does not stop it.
+/// Something the user should know about a plan, or a proposal, that does not stop it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Note {
 	/// The path involved.
 	pub path: RelPath,
 	/// What happened.
 	pub message: String,
+}
+
+/// A generated file or patch region that a removal leaves in the project.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Kept {
+	/// The file.
+	pub path: RelPath,
+	/// Whether the whole file stays, or a region cuilo inserted into it.
+	pub kind: KeptKind,
+	/// Why it stays.
+	pub reason: String,
+}
+
+/// What a removal leaves in a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum KeptKind {
+	/// The whole file, which cuilo stops tracking.
+	File,
+	/// A region a patch inserted.
+	Region,
 }
 
 /// A plan checked against the project; the only kind that can be applied.
@@ -48,22 +84,50 @@ pub struct Plan<S> {
 	record: Record,
 	notes: Vec<Note>,
 	next_steps: Vec<String>,
+	/// What a removal leaves in place.
+	kept: Vec<Kept>,
+	/// The team policy rules the plan breaks; a plan with any cannot be applied.
+	violations: Vec<Violation>,
+	/// The hash of `cuilo.policy.toml` the plan was checked against.
+	policy_file: Option<Digest>,
 	state: S,
 }
 
-/// What a plan adds to the lockfile and object cache.
+/// What a plan changes in the lockfile and adds to the object cache.
 #[derive(Debug, Default)]
 pub(crate) struct Record {
-	/// The pack the pieces come from.
-	pub pack: Option<PackRecord>,
+	/// The pack the plan comes from, then the packs it requires.
+	pub packs: Vec<PackRecord>,
 	/// Generated pieces.
 	pub instances: Vec<Instance>,
+	/// Ids of the instances the plan removes.
+	pub removed: Vec<String>,
 	/// Packages the pieces import.
 	pub dependencies: Vec<Dependency>,
 	/// Content to cache, such as patch regions.
 	pub blobs: Vec<Vec<u8>>,
 	/// Steps whose patches the plan applies.
 	pub wired: Vec<WiredStep>,
+}
+
+impl Record {
+	/// Removes the removed instances from `lock` and writes the packs and instances into it, then drops the packs
+	/// nothing needs any more; returns their names.
+	pub(crate) fn write_into(&self, lock: &mut Lockfile) -> Vec<Name> {
+		lock.instances.retain(|instance| !self.removed.contains(&instance.id));
+		for pack in &self.packs {
+			lock.upsert_pack(pack.clone());
+		}
+		for instance in &self.instances {
+			lock.upsert(instance.clone());
+		}
+		lock.prune()
+	}
+
+	/// Whether applying the plan changes the lockfile's records.
+	pub(crate) fn changes_lock(&self) -> bool {
+		!(self.instances.is_empty() && self.packs.is_empty() && self.removed.is_empty())
+	}
 }
 
 /// A step the plan does with its patches instead of listing it.
@@ -154,6 +218,9 @@ pub(crate) struct Rules<'a> {
 pub struct Rejected {
 	/// Every problem found.
 	pub problems: Vec<Problem>,
+	/// The team policy rules the plan also breaks.
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	pub violations: Vec<Violation>,
 }
 
 impl fmt::Display for Rejected {
@@ -161,6 +228,9 @@ impl fmt::Display for Rejected {
 		write!(f, "plan rejected")?;
 		for problem in &self.problems {
 			write!(f, "\n  {}: {}", problem.path, problem.message)?;
+		}
+		for violation in &self.violations {
+			write!(f, "\n  {violation}")?;
 		}
 		Ok(())
 	}
@@ -206,6 +276,12 @@ pub struct PlanReport<'a> {
 	/// Instances recorded in the lockfile.
 	#[serde(skip_serializing_if = "Vec::is_empty")]
 	pub instances: Vec<&'a str>,
+	/// Ids of the instances removed from the lockfile.
+	#[serde(skip_serializing_if = "<[String]>::is_empty")]
+	pub removed: &'a [String],
+	/// Generated files and patch regions a removal leaves in place, each with why.
+	#[serde(skip_serializing_if = "<[Kept]>::is_empty")]
+	pub kept: &'a [Kept],
 	/// Packages to add to the project; cuilo lists them but does not install them.
 	#[serde(skip_serializing_if = "<[Dependency]>::is_empty")]
 	pub dependencies: &'a [Dependency],
@@ -215,6 +291,9 @@ pub struct PlanReport<'a> {
 	/// What the user still has to do once the plan is applied, such as mounting routes cuilo did not wire.
 	#[serde(skip_serializing_if = "<[String]>::is_empty")]
 	pub next_steps: &'a [String],
+	/// The team policy rules the plan breaks, each naming the rule and its policy; such a plan cannot be applied.
+	#[serde(skip_serializing_if = "<[Violation]>::is_empty")]
+	pub violations: &'a [Violation],
 }
 
 impl Plan<Draft> {
@@ -225,8 +304,36 @@ impl Plan<Draft> {
 			record: Record::default(),
 			notes: Vec::new(),
 			next_steps: Vec::new(),
+			kept: Vec::new(),
+			violations: Vec::new(),
+			policy_file: None,
 			state: Draft::default(),
 		}
+	}
+
+	/// Checks the plan against `policy` from here on.
+	pub(crate) fn govern(&mut self, policy: Policy) {
+		self.policy_file = policy.file_digest();
+		self.state.policy = policy;
+	}
+
+	/// The team policy the plan must keep.
+	pub(crate) fn policy(&self) -> &Policy {
+		&self.state.policy
+	}
+
+	/// Records rules of the team policy the plan breaks, once each.
+	pub(crate) fn violate(&mut self, violations: impl IntoIterator<Item = Violation>) {
+		for violation in violations {
+			if !self.violations.contains(&violation) {
+				self.violations.push(violation);
+			}
+		}
+	}
+
+	/// Records that a patch edits `path`, a file the project has.
+	pub(crate) fn patched(&mut self, path: &RelPath) {
+		self.state.patched.insert(path.clone());
 	}
 
 	/// Proposes a new file.
@@ -279,6 +386,25 @@ impl Plan<Draft> {
 		self.list_next_step(text);
 	}
 
+	/// Lists a generated file, or a region in it, that the plan leaves in place, and why, once.
+	pub(crate) fn leave(&mut self, path: RelPath, kind: KeptKind, reason: impl Into<String>) {
+		let kept = Kept {
+			path,
+			kind,
+			reason: reason.into(),
+		};
+		if !self.kept.contains(&kept) {
+			self.kept.push(kept);
+		}
+	}
+
+	/// Removes the instance `id` from the lockfile when applied.
+	pub(crate) fn forget(&mut self, id: &str) {
+		if !self.record.removed.iter().any(|removed| removed == id) {
+			self.record.removed.push(id.to_owned());
+		}
+	}
+
 	/// Records that the patches of the step `text` of `instance` edit `files`.
 	pub(crate) fn wired(&mut self, instance: &str, files: Vec<RelPath>, text: String) {
 		self.record.wired.push(WiredStep {
@@ -293,9 +419,41 @@ impl Plan<Draft> {
 		self.record.instances.push(instance);
 	}
 
-	/// Records the pack the pieces come from.
+	/// Records `pack` in the lockfile when applied, replacing a record of the same name.
 	pub(crate) fn record_pack(&mut self, pack: PackRecord) {
-		self.record.pack = Some(pack);
+		self.record.packs.retain(|recorded| recorded.name != pack.name);
+		self.record.packs.push(pack);
+	}
+
+	/// Records that a piece of the pack `pack` writes `path`, so that pack's permissions apply to it.
+	pub(crate) fn written_by(&mut self, path: &RelPath, pack: &Name) {
+		self.state.writers.entry(path.clone()).or_default().insert(pack.clone());
+	}
+
+	/// Records that a piece of the pack `pack` imports `dependency`, so that pack's permissions apply to it.
+	pub(crate) fn imported_by(&mut self, dependency: &Dependency, pack: &Name) {
+		self
+			.state
+			.importers
+			.entry((dependency.ecosystem, dependency.name.clone()))
+			.or_default()
+			.insert(pack.clone());
+	}
+
+	/// The packs `lock` drops once the plan is applied, because nothing needs them any more.
+	pub(crate) fn dropped_packs(&self, lock: &Lockfile) -> Vec<Name> {
+		self.record.write_into(&mut lock.clone())
+	}
+
+	/// Says which pack the plan comes from, and what the other packs whose pieces it adds declare.
+	pub(crate) fn draws_on(&mut self, main: &Name, others: BTreeMap<Name, Permissions>) {
+		self.state.main = Some(main.clone());
+		self.state.others = others;
+	}
+
+	/// Removes and returns the dependencies listed so far.
+	pub(crate) fn take_dependencies(&mut self) -> Vec<Dependency> {
+		std::mem::take(&mut self.record.dependencies)
 	}
 
 	/// Lists `dependency` as needed, once.
@@ -316,12 +474,23 @@ impl Plan<Draft> {
 		self.record.blobs.push(blob);
 	}
 
-	/// Checks every proposal against the project and `rules`.
-	pub(crate) fn validate(self, workspace: &Workspace, rules: &Rules<'_>) -> Result<Plan<Validated>, Rejected> {
-		let mut problems = self.state.problems;
+	/// Checks every proposal against the project, `rules` and the team policy.
+	pub(crate) fn validate(mut self, workspace: &Workspace, rules: &Rules<'_>) -> Result<Plan<Validated>, Rejected> {
+		let mut problems = std::mem::take(&mut self.state.problems);
+		let proposals = std::mem::take(&mut self.state.proposals);
 		let mut changes = Vec::new();
-		for proposal in self.state.proposals {
-			match check(proposal, workspace, rules) {
+		let mut violations = Vec::new();
+		let none = Permissions::default();
+		for proposal in proposals {
+			let writers = self.state.writers.get(proposal.path());
+			let main = writers.is_none_or(|writers| self.state.main.as_ref().is_none_or(|main| writers.contains(main)));
+			let others: Vec<(&Name, &Permissions)> = writers
+				.into_iter()
+				.flatten()
+				.filter(|writer| self.state.main.as_ref() != Some(*writer))
+				.map(|writer| (writer, self.state.others.get(writer).unwrap_or(&none)))
+				.collect();
+			match check(proposal, workspace, rules, main, &others) {
 				Ok(change) if change.conflicts > 0 && rules.on_conflict == OnConflict::Refuse => {
 					problems.push(Problem {
 						message: format!(
@@ -332,19 +501,51 @@ impl Plan<Draft> {
 						kind: ProblemKind::Conflict,
 					});
 				}
-				Ok(change) => changes.push(change),
+				Ok(change) => {
+					violations.extend(self.state.change_violations(&change));
+					changes.push(change);
+				}
 				Err(problem) => problems.push(problem),
 			}
 		}
-		if !rules.granted.dependencies {
-			problems.extend(self.record.dependencies.iter().map(|dependency| Problem {
-				path: RelPath::constant(dependency.ecosystem.manifest()),
-				kind: ProblemKind::NotGranted,
-				message: format!(
-					"you have not granted the pack permission to add the dependency `{}`",
-					dependency.name
-				),
-			}));
+		violations.extend(self.state.dependency_violations(&self.record.dependencies));
+		self.violate(violations);
+		for dependency in &self.record.dependencies {
+			let importers = self
+				.state
+				.importers
+				.get(&(dependency.ecosystem, dependency.name.clone()));
+			let main = importers.is_none_or(|importers| self.state.main.as_ref().is_none_or(|main| importers.contains(main)));
+			let path = RelPath::constant(dependency.ecosystem.manifest());
+			if main && !rules.granted.dependencies {
+				problems.push(Problem {
+					path,
+					kind: ProblemKind::NotGranted,
+					message: format!(
+						"you have not granted the pack permission to add the dependency `{}`",
+						dependency.name
+					),
+				});
+				continue;
+			}
+			let refused = importers.into_iter().flatten().find(|importer| {
+				self.state.main.as_ref() != Some(*importer)
+					&& !self
+						.state
+						.others
+						.get(*importer)
+						.is_some_and(|permissions| permissions.dependencies)
+			});
+			if let Some(importer) = refused {
+				problems.push(Problem {
+					path,
+					kind: ProblemKind::NotDeclared,
+					message: format!(
+						"the required pack `{importer}` does not declare permission to add the dependency `{}`",
+						dependency.name
+					),
+				});
+			}
 		}
 
 		if problems.is_empty() {
@@ -353,11 +554,55 @@ impl Plan<Draft> {
 				record: self.record,
 				notes: self.notes,
 				next_steps: self.next_steps,
+				kept: self.kept,
+				violations: self.violations,
+				policy_file: self.policy_file,
 				state: Validated { changes },
 			})
 		} else {
-			Err(Rejected { problems })
+			Err(Rejected {
+				problems,
+				violations: self.violations,
+			})
 		}
+	}
+}
+
+impl Draft {
+	/// What the team policy says of `change`: the paths it caps, and patches to files the project has.
+	fn change_violations(&self, change: &Change) -> Vec<Violation> {
+		if change.action == Action::Unchanged {
+			return Vec::new();
+		}
+		let Some(pack) = self
+			.writers
+			.get(&change.path)
+			.and_then(|writers| writers.iter().next())
+			.or(self.main.as_ref())
+		else {
+			return Vec::new();
+		};
+		let mut violations = self.policy.check_write(pack, &change.path);
+		if change.action == Action::Modify && self.patched.contains(&change.path) {
+			violations.extend(self.policy.check_patch(pack, &change.path));
+		}
+		violations
+	}
+
+	/// What the team policy says of the pieces adding `dependencies`.
+	fn dependency_violations(&self, dependencies: &[Dependency]) -> Vec<Violation> {
+		dependencies
+			.iter()
+			.filter_map(|dependency| {
+				let importer = self
+					.importers
+					.get(&(dependency.ecosystem, dependency.name.clone()))
+					.and_then(|importers| importers.iter().next())
+					.or(self.main.as_ref())?;
+				Some(self.policy.check_dependency(importer, dependency))
+			})
+			.flatten()
+			.collect()
 	}
 }
 
@@ -380,10 +625,28 @@ impl Plan<Validated> {
 		&self.record.instances
 	}
 
+	/// Ids of the instances removed from the lockfile on apply.
+	#[must_use]
+	pub fn removed(&self) -> &[String] {
+		&self.record.removed
+	}
+
+	/// Generated files and patch regions a removal leaves in place.
+	#[must_use]
+	pub fn kept(&self) -> &[Kept] {
+		&self.kept
+	}
+
 	/// Packages the pieces import; cuilo does not install them.
 	#[must_use]
 	pub fn dependencies(&self) -> &[Dependency] {
 		&self.record.dependencies
+	}
+
+	/// The packs recorded in the lockfile on apply: the plan's own, then the packs it requires.
+	#[must_use]
+	pub fn packs(&self) -> &[PackRecord] {
+		&self.record.packs
 	}
 
 	/// Things to know that do not stop the plan.
@@ -398,6 +661,18 @@ impl Plan<Validated> {
 		&self.next_steps
 	}
 
+	/// The team policy rules the plan breaks; [`Engine::apply`](crate::Engine::apply) refuses a plan with any.
+	#[must_use]
+	pub fn violations(&self) -> &[Violation] {
+		&self.violations
+	}
+
+	/// The hash of `cuilo.policy.toml` the plan was checked against; `None` when the project had none.
+	#[must_use]
+	pub fn policy_file(&self) -> Option<Digest> {
+		self.policy_file
+	}
+
 	/// A serializable summary.
 	#[must_use]
 	pub fn report(&self) -> PlanReport<'_> {
@@ -410,9 +685,12 @@ impl Plan<Validated> {
 				.iter()
 				.map(|instance| instance.id.as_str())
 				.collect(),
+			removed: &self.record.removed,
+			kept: &self.kept,
 			dependencies: &self.record.dependencies,
 			notes: &self.notes,
 			next_steps: &self.next_steps,
+			violations: &self.violations,
 		}
 	}
 
@@ -442,7 +720,15 @@ fn is_zero(count: &usize) -> bool {
 	*count == 0
 }
 
-fn check(proposal: Proposal, workspace: &Workspace, rules: &Rules<'_>) -> Result<Change, Problem> {
+/// Checks one proposal; `main` applies the plan's own rules, and `others` the permissions of other packs whose
+/// pieces write the path.
+fn check(
+	proposal: Proposal,
+	workspace: &Workspace,
+	rules: &Rules<'_>,
+	main: bool,
+	others: &[(&Name, &Permissions)],
+) -> Result<Change, Problem> {
 	let path = proposal.path().clone();
 	let problem = |kind, message: &str| Problem {
 		path: path.clone(),
@@ -459,18 +745,24 @@ fn check(proposal: Proposal, workspace: &Workspace, rules: &Rules<'_>) -> Result
 	};
 
 	if permissions::is_forbidden_in(workspace, &path).map_err(unsafe_entry)? {
-		return Err(problem(ProblemKind::Forbidden, "cuilo never lets a pack write here"));
+		return Err(problem(ProblemKind::Forbidden, permissions::forbidden_reason(&path)));
 	}
-	if !rules.declared.allows_write(&path) {
+	if main && !rules.declared.allows_write(&path) {
 		return Err(problem(
 			ProblemKind::NotDeclared,
 			"the pack does not declare permission to write here",
 		));
 	}
-	if !rules.granted.allows_write(&path) {
+	if main && !rules.granted.allows_write(&path) {
 		return Err(problem(
 			ProblemKind::NotGranted,
 			"you have not granted the pack permission to write here",
+		));
+	}
+	if let Some((name, _)) = others.iter().find(|(_, permissions)| !permissions.allows_write(&path)) {
+		return Err(problem(
+			ProblemKind::NotDeclared,
+			&format!("the required pack `{name}` does not declare permission to write here"),
 		));
 	}
 	let current = workspace.read(&path).map_err(unsafe_entry)?;

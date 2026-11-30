@@ -1,20 +1,23 @@
 //! `cuilo upgrade`: replaces a script-installed binary with a release whose signed checksums match,
-//! or runs the package manager that installed cuilo.
+//! or runs the package manager that installed cuilo. The version it moves to comes from the channel
+//! file on the download host, checked against GitHub's releases.
 
 use std::collections::BTreeMap;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use std::{env, fmt, fs, io};
 
 use anyhow::{Context as _, anyhow, bail, ensure};
 use cuilo_core::brand;
 use cuilo_core::model::Digest;
+use cuilo_core::process;
 use cuilo_core::workspace::user_cache_dir;
-use cuilo_packs::transport::Fetch;
+use cuilo_packs::transport::{Fetch, FetchError, Header};
 use minisign_verify::{PublicKey, Signature};
 use semver::Version;
 use serde::ser::SerializeMap as _;
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Serialize, Serializer};
 
 use crate::ui::{self, Output};
 
@@ -29,6 +32,15 @@ const HOMEBREW_FORMULA: &str = concat!("tuentyfaiv/tap/", cuilo_core::brand_name
 
 /// The crate `cargo install` and `cargo binstall` install.
 const CRATE: &str = env!("CARGO_PKG_NAME");
+
+/// GitHub's REST API, whose releases the channel files are checked against.
+const GITHUB_API: &str = "https://api.github.com";
+
+/// How many of GitHub's newest releases the pre-release channel is checked against.
+const RELEASES_CHECKED: usize = 10;
+
+/// How long a package manager may take to say where it installs.
+const QUERY_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How the running binary was installed, which decides who may replace it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,6 +62,9 @@ pub(crate) enum Install {
 	Homebrew,
 	/// By `cargo install` or `cargo binstall`.
 	Cargo,
+	/// In folders named like Homebrew's or cargo's, outside the folder that package manager installs
+	/// into; `upgrade` only names its command.
+	Unconfirmed(Box<Install>),
 	/// Some other way, e.g. a binary copied by hand.
 	Unknown,
 }
@@ -188,7 +203,21 @@ impl Install {
 			Self::Script | Self::Global(_) | Self::Homebrew | Self::Cargo => Some(Kind::Global),
 			Self::Ephemeral(_) => Some(Kind::Ephemeral),
 			Self::Project { .. } => Some(Kind::Project),
-			Self::Unknown => None,
+			Self::Unconfirmed(_) | Self::Unknown => None,
+		}
+	}
+
+	/// What a copy whose folders look like this global install's is when its package manager installs
+	/// elsewhere: a project's copy when it is in `node_modules` at `path`, else [`Install::Unconfirmed`].
+	fn unconfirmed(self, path: &str) -> Self {
+		let lower = path.to_ascii_lowercase();
+		match (self, Folders::new(path, &lower).project()) {
+			(Self::Global(manager), Some((root, _))) => Self::Project {
+				manager,
+				root: shown(root).to_owned(),
+			},
+			(install @ (Self::Global(_) | Self::Homebrew | Self::Cargo), _) => Self::Unconfirmed(Box::new(install)),
+			(install, _) => install,
 		}
 	}
 
@@ -204,6 +233,7 @@ impl Install {
 			},
 			Self::Homebrew => "homebrew",
 			Self::Cargo => "cargo",
+			Self::Unconfirmed(install) => install.id(),
 			Self::Unknown => "unknown",
 		}
 	}
@@ -214,7 +244,18 @@ impl Install {
 			Self::Global(manager) => Some(manager.name()),
 			Self::Homebrew => Some("Homebrew"),
 			Self::Cargo => Some("cargo"),
-			Self::Script | Self::Ephemeral(_) | Self::Project { .. } | Self::Unknown => None,
+			Self::Script | Self::Ephemeral(_) | Self::Project { .. } | Self::Unconfirmed(_) | Self::Unknown => None,
+		}
+	}
+
+	/// The name of the package manager its folders name, e.g. `Homebrew`, for messages.
+	fn installer(&self) -> &'static str {
+		match self {
+			Self::Unconfirmed(install) => install.installer(),
+			Self::Global(manager) | Self::Ephemeral(manager) | Self::Project { manager, .. } => manager.name(),
+			Self::Homebrew => "Homebrew",
+			Self::Cargo => "cargo",
+			Self::Script | Self::Unknown => brand::NAME,
 		}
 	}
 
@@ -224,6 +265,9 @@ impl Install {
 	/// `version` is the `newest` stable release and the version itself otherwise, because a pre-release's
 	/// dist-tag depends on whether a stable release exists. `binstall` says whether `cargo-binstall` is on `PATH`.
 	pub(crate) fn command(&self, version: &Version, newest: bool, binstall: bool) -> Option<Invocation> {
+		if let Self::Unconfirmed(install) = self {
+			return install.command(version, newest, binstall);
+		}
 		let package = format!("{}@{version}", brand::NPM_PACKAGE);
 		let run = if newest && version.pre.is_empty() {
 			format!("{}@latest", brand::NPM_PACKAGE)
@@ -260,7 +304,7 @@ impl Install {
 				],
 			),
 			Self::Cargo => ("cargo", vec!["install", CRATE, "--locked", "--version", &version]),
-			Self::Script | Self::Unknown => return None,
+			Self::Script | Self::Unconfirmed(_) | Self::Unknown => return None,
 		};
 		Some(Invocation {
 			program: program.to_owned(),
@@ -284,6 +328,10 @@ impl Install {
 				"this copy is a dependency of the project in {}; run `{command}` there",
 				ui::printable_line(root)
 			),
+			(Self::Unconfirmed(install), Some(command)) => {
+				let installer = install.installer();
+				format!("this copy is not where {installer} installs; if {installer} installed it, run `{command}`")
+			}
 			_ => format!("run `{} upgrade`", brand::BINARY_NAME),
 		}
 	}
@@ -475,33 +523,47 @@ pub(crate) trait Runner {
 	fn finds(&self, program: &str) -> bool;
 	/// Runs `invocation` to the end; an error unless it exits with 0.
 	fn run(&self, invocation: &Invocation) -> anyhow::Result<()>;
+	/// Runs `invocation` without printing it, and returns the first line it writes on stdout,
+	/// trimmed; an error unless it exits with 0.
+	fn output(&self, invocation: &Invocation) -> anyhow::Result<String>;
+	/// The folder `cargo install` installs into, as [`cargo_root`] finds it.
+	fn cargo_root(&self) -> Option<PathBuf>;
 }
 
 /// Runs commands in this terminal, printing each first; with `json`, their stdout goes to stderr.
 /// They run in the user cache folder, so the config of the project the caller is in cannot steer
-/// them.
+/// them, and on Windows only from a file in an absolute `PATH` folder.
 #[derive(Debug)]
 pub(crate) struct System {
 	/// Whether stdout carries JSON.
 	pub(crate) json: bool,
 }
 
-impl Runner for System {
-	fn finds(&self, program: &str) -> bool {
-		let extensions = extensions(cfg!(windows), env::var_os("PATHEXT").as_deref());
-		find(program, env::var_os("PATH").as_deref(), &extensions).is_some()
-	}
-
-	fn run(&self, invocation: &Invocation) -> anyhow::Result<()> {
-		eprintln!("$ {invocation}");
-		let program = program(
+impl System {
+	/// The file to start for `invocation` and the folder to start it in.
+	fn prepare(invocation: &Invocation) -> anyhow::Result<(PathBuf, PathBuf)> {
+		let program = process::program(
 			&invocation.program,
 			cfg!(windows),
 			env::var_os("PATH").as_deref(),
 			env::var_os("PATHEXT").as_deref(),
-		)?;
-		let folder = neutral_dir(user_cache_dir(), env::home_dir())
+		)
+		.ok_or_else(|| anyhow!("`{}` is not on PATH", invocation.program))?;
+		let folder = process::neutral_dir(user_cache_dir(), env::home_dir())
 			.ok_or_else(|| anyhow!("found no cache or home folder to run `{invocation}` in"))?;
+		Ok((program, folder))
+	}
+}
+
+impl Runner for System {
+	fn finds(&self, program: &str) -> bool {
+		let extensions = process::extensions(cfg!(windows), env::var_os("PATHEXT").as_deref());
+		process::find(program, env::var_os("PATH").as_deref(), &extensions).is_some()
+	}
+
+	fn run(&self, invocation: &Invocation) -> anyhow::Result<()> {
+		eprintln!("$ {invocation}");
+		let (program, folder) = Self::prepare(invocation)?;
 		let mut command = std::process::Command::new(program);
 		command.args(&invocation.args).current_dir(folder);
 		if cfg!(windows) {
@@ -516,55 +578,32 @@ impl Runner for System {
 		ensure!(status.success(), "`{invocation}` failed ({status})");
 		Ok(())
 	}
-}
 
-/// The file extensions a program may have: on Windows the runnable ones `PATHEXT` lists, in its
-/// order, so `npm` finds the `npm.cmd` shim; elsewhere none.
-fn extensions(windows: bool, pathext: Option<&OsStr>) -> Vec<String> {
-	const RUNNABLE: [&str; 4] = [".com", ".exe", ".bat", ".cmd"];
-	if !windows {
-		return vec![String::new()];
+	fn output(&self, invocation: &Invocation) -> anyhow::Result<String> {
+		let (program, folder) = Self::prepare(invocation)?;
+		let windows = [("NoDefaultCurrentDirectoryInExePath", OsStr::new("1"))];
+		let env: &[(&str, &OsStr)] = if cfg!(windows) { &windows } else { &[] };
+		let output = process::run_in(
+			&program,
+			&invocation.args,
+			Vec::new(),
+			QUERY_TIMEOUT,
+			Some(&folder),
+			env,
+		)
+		.with_context(|| format!("could not run `{invocation}`"))?;
+		ensure!(output.status.success(), "`{invocation}` failed ({})", output.status);
+		String::from_utf8_lossy(&output.stdout)
+			.lines()
+			.map(str::trim)
+			.find(|line| !line.is_empty())
+			.map(str::to_owned)
+			.ok_or_else(|| anyhow!("`{invocation}` printed nothing"))
 	}
-	let listed: Vec<String> = pathext
-		.and_then(OsStr::to_str)
-		.unwrap_or_default()
-		.split(';')
-		.map(|extension| extension.trim().to_ascii_lowercase())
-		.filter(|extension| RUNNABLE.contains(&extension.as_str()))
-		.collect();
-	if listed.is_empty() {
-		RUNNABLE.map(str::to_owned).to_vec()
-	} else {
-		listed
+
+	fn cargo_root(&self) -> Option<PathBuf> {
+		cargo_root(|name| env::var_os(name), env::home_dir())
 	}
-}
-
-/// The first file named `program` plus one of `extensions` in the absolute folders of `path`.
-fn find(program: &str, path: Option<&OsStr>, extensions: &[String]) -> Option<PathBuf> {
-	env::split_paths(path?).filter(|dir| dir.is_absolute()).find_map(|dir| {
-		extensions
-			.iter()
-			.map(|extension| dir.join(format!("{program}{extension}")))
-			.find(|file| file.is_file())
-	})
-}
-
-/// What to start for the program `name`: on `windows`, the file [`find`] gets from `path` and
-/// `pathext`, since Windows would also search cuilo's own folder and relative `PATH` folders;
-/// elsewhere the name, for the system to look up.
-fn program(name: &str, windows: bool, path: Option<&OsStr>, pathext: Option<&OsStr>) -> anyhow::Result<PathBuf> {
-	if !windows {
-		return Ok(PathBuf::from(name));
-	}
-	find(name, path, &extensions(true, pathext)).ok_or_else(|| anyhow!("`{name}` is not on PATH"))
-}
-
-/// The folder to run a package manager in: `cache`, created when missing, else `home`; never a
-/// relative folder, which would name one inside the caller's.
-fn neutral_dir(cache: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
-	cache
-		.filter(|cache| cache.is_absolute() && fs::create_dir_all(cache).is_ok())
-		.or_else(|| home.filter(|home| home.is_absolute()))
 }
 
 /// The running binary, with symbolic links resolved.
@@ -643,12 +682,23 @@ pub(crate) fn binary_name() -> String {
 	format!("{}-{TARGET}{}", brand::BINARY_NAME, std::env::consts::EXE_SUFFIX)
 }
 
-/// The newest release on the stable channel, or the pre-release one with `pre`; only a hint, since
-/// the signed `SHA256SUMS` names the version installed. The channel file is not signed, and a
-/// signature binds only the version, so the stable channel refuses a pre-release.
+/// The channel file a build follows: `latest-pre` with `pre`, else `latest`.
+pub(crate) fn channel_name(pre: bool) -> &'static str {
+	if pre { "latest-pre" } else { "latest" }
+}
+
+/// The channel file as messages name it, e.g. `dl.cuilo.dev/latest`.
+fn channel_shown(pre: bool) -> String {
+	let host = brand::DOWNLOAD_URL.trim_start_matches("https://");
+	format!("{host}/{}", channel_name(pre))
+}
+
+/// The newest release on the stable channel, or the pre-release one with `pre`, as the channel file
+/// names it; [`confirm`] checks it against GitHub's releases before anything moves to it. The
+/// channel file is not signed, and a signature binds only the version, so the stable channel
+/// refuses a pre-release.
 pub(crate) fn latest(fetch: &dyn Fetch, pre: bool) -> anyhow::Result<Version> {
-	let name = if pre { "latest-pre" } else { "latest" };
-	let url = format!("{}/{name}", brand::DOWNLOAD_URL);
+	let url = format!("{}/{}", brand::DOWNLOAD_URL, channel_name(pre));
 	let body = fetch.get(&url, &[])?;
 	let version = channel(&body).ok_or_else(|| anyhow!("`{url}` does not name a version"))?;
 	ensure!(
@@ -662,6 +712,145 @@ pub(crate) fn latest(fetch: &dyn Fetch, pre: bool) -> anyhow::Result<Version> {
 fn channel(body: &[u8]) -> Option<Version> {
 	let text = std::str::from_utf8(body.get(..body.len().min(256))?).ok()?;
 	Version::parse(text.lines().next()?.trim()).ok()
+}
+
+/// Why cuilo does not take the version a channel file names: GitHub's releases name another one,
+/// or GitHub could not be asked.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum Held {
+	/// GitHub's newest release on the channel is another version, or there is none.
+	Disagree {
+		/// Whether the channel takes pre-releases.
+		pre: bool,
+		/// The version the channel file names.
+		channel: Version,
+		/// GitHub's newest release on the channel.
+		github: Option<Version>,
+	},
+	/// GitHub could not be asked, or answered something cuilo cannot read.
+	Unconfirmed {
+		/// Whether the channel takes pre-releases.
+		pre: bool,
+		/// The version the channel file names.
+		channel: Version,
+		/// What went wrong.
+		reason: String,
+	},
+}
+
+impl Held {
+	/// The version the channel file names.
+	pub(crate) fn channel(&self) -> &Version {
+		match self {
+			Self::Disagree { channel, .. } | Self::Unconfirmed { channel, .. } => channel,
+		}
+	}
+
+	/// Whether it keeps a copy of version `current` where it is: either source names a newer version.
+	pub(crate) fn matters(&self, current: &Version) -> bool {
+		match self {
+			Self::Disagree { channel, github, .. } => {
+				channel > current || github.as_ref().is_some_and(|github| github > current)
+			}
+			Self::Unconfirmed { channel, .. } => channel > current,
+		}
+	}
+
+	/// Whether GitHub's newest release on the channel is newer than the version the channel file names, as while
+	/// a release is published: GitHub gets it before the channel files move.
+	pub(crate) fn channel_behind(&self) -> bool {
+		matches!(self, Self::Disagree { channel, github: Some(github), .. } if github > channel)
+	}
+}
+
+impl fmt::Display for Held {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::Disagree { pre, channel, github } => {
+				let kind = if *pre { "" } else { "stable " };
+				write!(f, "{} names {channel}, but ", channel_shown(*pre))?;
+				match github {
+					Some(github) => write!(f, "GitHub's newest {kind}release is {github}"),
+					None => write!(f, "GitHub has no {kind}release"),
+				}
+			}
+			Self::Unconfirmed { pre, channel, reason } => write!(
+				f,
+				"GitHub could not confirm the {channel} that {} names ({reason})",
+				channel_shown(*pre)
+			),
+		}
+	}
+}
+
+/// A release as GitHub's REST API lists it.
+#[derive(Deserialize)]
+struct GithubRelease {
+	/// Its tag, e.g. `v2.0.0`.
+	tag_name: String,
+	/// Whether it is a draft, which only maintainers see.
+	#[serde(default)]
+	draft: bool,
+	/// Whether GitHub marks it as a pre-release.
+	#[serde(default)]
+	prerelease: bool,
+}
+
+/// `channel`, the version the channel file names, once GitHub's newest release on that channel is
+/// the same one; otherwise why not.
+pub(crate) fn confirm(fetch: &dyn Fetch, pre: bool, channel: Version) -> Result<Version, Held> {
+	match github_newest(fetch, pre) {
+		Ok(github) if github.as_ref() == Some(&channel) => Ok(channel),
+		Ok(github) => Err(Held::Disagree { pre, channel, github }),
+		Err(reason) => Err(Held::Unconfirmed { pre, channel, reason }),
+	}
+}
+
+/// GitHub's newest release on the channel, `None` when it has none: for the stable channel the
+/// release GitHub marks as latest, which is never a draft or a pre-release; with `pre`, the highest
+/// version among its newest releases that are not drafts.
+fn github_newest(fetch: &dyn Fetch, pre: bool) -> Result<Option<Version>, String> {
+	let releases = format!("{GITHUB_API}/repos/{}/releases", brand::REPOSITORY);
+	let url = if pre {
+		format!("{releases}?per_page={RELEASES_CHECKED}")
+	} else {
+		format!("{releases}/latest")
+	};
+	let headers = [
+		Header::new("Accept", "application/vnd.github+json"),
+		Header::new("X-GitHub-Api-Version", "2022-11-28"),
+	];
+	let body = match fetch.get(&url, &headers) {
+		Ok(body) => body,
+		Err(error) if !pre && error.status() == Some(404) => return Ok(None),
+		Err(error) => return Err(github_failure(&error)),
+	};
+	let unreadable = |error: serde_json::Error| format!("GitHub's answer is not a list of releases: {error}");
+	let listed: Vec<GithubRelease> = if pre {
+		serde_json::from_slice(&body).map_err(unreadable)?
+	} else {
+		vec![serde_json::from_slice(&body).map_err(unreadable)?]
+	};
+	Ok(
+		listed
+			.into_iter()
+			.filter(|release| !release.draft && (pre || !release.prerelease))
+			.filter_map(|release| Version::parse(release.tag_name.strip_prefix('v').unwrap_or(&release.tag_name)).ok())
+			.filter(|version| pre || version.pre.is_empty())
+			.max(),
+	)
+}
+
+/// Why GitHub's API could not be asked; a refusal is most likely its limit of 60 requests an hour
+/// for requests without a token.
+fn github_failure(error: &FetchError) -> String {
+	match error.status() {
+		Some(status @ (403 | 429)) => format!(
+			"GitHub's API answered HTTP {status}, most likely because its limit of 60 requests an hour without a token is used up"
+		),
+		_ => error.to_string(),
+	}
 }
 
 /// The folder holding every file of `version`.
@@ -807,11 +996,125 @@ pub(crate) struct Outcome {
 	/// command that ran, or with `--check` the one that would run; for other copies the one to run
 	/// yourself.
 	pub(crate) command: Option<String>,
+	/// Why a copy that looked global is left alone: its package manager installs elsewhere.
+	#[serde(skip)]
+	pub(crate) note: Option<String>,
+}
+
+/// Where the package manager behind `install` keeps its global installs, as it says: `npm root -g`,
+/// `pnpm root -g`, the `install/global` folder beside `bun pm bin -g`, `yarn global dir` or
+/// `brew --cellar`; for cargo, the `bin` folder of [`cargo_root`].
+fn global_dir(install: &Install, runner: &dyn Runner) -> anyhow::Result<PathBuf> {
+	let ask = |program: &str, args: &[&str]| -> anyhow::Result<PathBuf> {
+		let invocation = Invocation {
+			program: program.to_owned(),
+			args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+		};
+		let path = PathBuf::from(runner.output(&invocation)?);
+		ensure!(
+			path.is_absolute(),
+			"`{invocation}` answered `{}`, which is not a full path",
+			ui::printable_line(&path.to_string_lossy())
+		);
+		Ok(path)
+	};
+	Ok(match install {
+		Install::Global(Manager::Npm) => ask("npm", &["root", "--global"])?,
+		Install::Global(Manager::Pnpm) => ask("pnpm", &["root", "--global"])?,
+		Install::Global(Manager::Bun) => {
+			let bin = ask("bun", &["pm", "bin", "-g"])?;
+			bin.parent().unwrap_or(&bin).join("install").join("global")
+		}
+		Install::Global(Manager::Yarn) => ask("yarn", &["global", "dir"])?,
+		Install::Homebrew => ask("brew", &["--cellar"])?,
+		Install::Cargo => runner
+			.cargo_root()
+			.ok_or_else(|| anyhow!("found no CARGO_INSTALL_ROOT, CARGO_HOME or home folder"))?
+			.join("bin"),
+		_ => bail!("no package manager installed this copy"),
+	})
+}
+
+/// The folder `cargo install` installs into: `CARGO_INSTALL_ROOT`, else `CARGO_HOME`, else
+/// `.cargo` in `home`, as `var` reads them; only a full path counts. Cargo's `install.root` setting
+/// is not read, so a copy installed there counts as unconfirmed.
+fn cargo_root(var: impl Fn(&str) -> Option<OsString>, home: Option<PathBuf>) -> Option<PathBuf> {
+	["CARGO_INSTALL_ROOT", "CARGO_HOME"]
+		.into_iter()
+		.find_map(|name| var(name).filter(|value| !value.is_empty()).map(PathBuf::from))
+		.or_else(|| home.map(|home| home.join(".cargo")))
+		.filter(|root| root.is_absolute())
+}
+
+/// Whether the global folder `dir` holds the binary `exe`: `exe` is inside it, or the cuilo package
+/// in it, or in its `node_modules`, links to the package beside `exe`'s platform package, as pnpm's
+/// global virtual store does.
+fn holds(dir: &Path, exe: &Path) -> bool {
+	let (Ok(dir), Ok(exe)) = (dir.canonicalize(), exe.canonicalize()) else {
+		return false;
+	};
+	if exe.starts_with(&dir) {
+		return true;
+	}
+	let linked = |modules: PathBuf| -> Option<bool> {
+		let bin = exe.parent()?;
+		let package = bin.parent()?;
+		let wrapper = brand::NPM_PACKAGE
+			.split('/')
+			.fold(modules, |path, part| path.join(part))
+			.canonicalize()
+			.ok()?;
+		let beside = wrapper
+			.parent()?
+			.join(package.file_name()?)
+			.join(bin.file_name()?)
+			.join(exe.file_name()?);
+		Some(beside.canonicalize().ok()? == exe)
+	};
+	[dir.clone(), dir.join("node_modules")]
+		.into_iter()
+		.any(|modules| linked(modules) == Some(true))
+}
+
+/// Checks that the package manager behind the global install `install` keeps its global installs
+/// where `exe` is; otherwise says why `upgrade` leaves the copy alone.
+fn confirm_global(install: &Install, exe: &Path, runner: &dyn Runner) -> Result<(), String> {
+	let installer = install.installer();
+	match global_dir(install, runner) {
+		Ok(dir) if holds(&dir, exe) => Ok(()),
+		Ok(dir) => Err(format!(
+			"{installer} installs into {}, which does not hold this copy, so `{} upgrade` leaves it alone",
+			ui::printable_line(&dir.to_string_lossy()),
+			brand::BINARY_NAME
+		)),
+		Err(error) => Err(format!(
+			"could not ask {installer} where it installs ({}), so `{} upgrade` leaves this copy alone",
+			ui::printable_line(&format!("{error:#}")),
+			brand::BINARY_NAME
+		)),
+	}
+}
+
+/// The newest release for a copy of version `current`: the channel file's, once GitHub's releases
+/// agree; an error when they disagree about a newer one or GitHub could not be asked.
+fn newest(fetch: &dyn Fetch, current: &Version) -> anyhow::Result<Version> {
+	let pre = !current.pre.is_empty();
+	match confirm(fetch, pre, latest(fetch, pre)?) {
+		Ok(version) => Ok(version),
+		Err(held @ Held::Unconfirmed { .. }) => bail!(
+			"{} stays at {current}: {held}; try again later, or pick a release with `{} upgrade --version <version>`",
+			brand::NAME,
+			brand::BINARY_NAME
+		),
+		Err(held) if held.matters(current) => bail!("{} stays at {current}: {held}", brand::NAME),
+		Err(held) => Ok(held.channel().clone()),
+	}
 }
 
 /// Runs `cuilo upgrade` for the binary at `exe`, of version `current`: replaces a script install
-/// itself, runs the package manager for other global installs, and only reports the command for a
-/// one-off runner's or a project's copy.
+/// itself, runs the package manager for other global installs once it confirms where they live, and
+/// only reports the command for a one-off runner's or a project's copy. Without `wanted`, the
+/// channel file names the version, and GitHub's releases must agree.
 pub(crate) fn run(
 	fetch: &dyn Fetch,
 	exe: &Path,
@@ -833,9 +1136,10 @@ pub(crate) fn run(
 			brand::BINARY_NAME
 		);
 	}
-	let target = match wanted {
-		Some(version) => version.clone(),
-		None => latest(fetch, !current.pre.is_empty())?,
+	let target = if let Some(version) = wanted {
+		version.clone()
+	} else {
+		newest(fetch, current)?
 	};
 	let mut outcome = Outcome {
 		current: current.clone(),
@@ -843,11 +1147,19 @@ pub(crate) fn run(
 		install,
 		upgraded: false,
 		command: None,
+		note: None,
 	};
 	if (wanted.is_none() && &target <= current) || wanted == Some(current) {
 		return Ok(outcome);
 	}
 	let binstall = outcome.install == Install::Cargo && runner.finds("cargo-binstall");
+	if outcome.install.kind() == Some(Kind::Global)
+		&& outcome.install != Install::Script
+		&& let Err(note) = confirm_global(&outcome.install, exe, runner)
+	{
+		outcome.install = outcome.install.unconfirmed(&exe.to_string_lossy());
+		outcome.note = Some(note);
+	}
 	let command = outcome.install.command(&target, wanted.is_none(), binstall);
 	outcome.command = command.as_ref().map(ToString::to_string);
 	if check || outcome.install.kind() != Some(Kind::Global) {
@@ -869,6 +1181,9 @@ pub(crate) fn command(json: bool, check: bool, wanted: Option<&Version>) -> anyh
 	let fetch = cuilo_packs::transport::HttpsFetch::default();
 	let current = Version::parse(env!("CARGO_PKG_VERSION"))?;
 	let outcome = run(&fetch, &current_exe()?, &current, check, wanted, &System { json })?;
+	if let Some(note) = &outcome.note {
+		eprintln!("{note}.");
+	}
 	if json {
 		Output::json(&outcome);
 		return Ok(());
@@ -880,6 +1195,7 @@ pub(crate) fn command(json: bool, check: bool, wanted: Option<&Version>) -> anyh
 		install,
 		upgraded,
 		command,
+		..
 	} = &outcome;
 	if *upgraded {
 		match install.manager() {
@@ -926,31 +1242,49 @@ pub(crate) mod tests {
 		assert!(PublicKey::from_base64(RELEASE_KEY.trim()).is_ok(), "{RELEASE_KEY}");
 	}
 
+	#[test]
+	fn the_revocation_list_should_be_checked_with_the_release_key() {
+		assert_eq!(cuilo_packs::revocations::RELEASE_KEY.trim(), RELEASE_KEY.trim());
+	}
+
 	pub(crate) fn version(text: &str) -> Version {
 		Version::parse(text).unwrap_or_else(|_| Version::new(0, 0, 0))
 	}
 
-	/// Serves fixed bodies by URL suffix and records what was asked.
+	/// Serves fixed bodies by URL suffix, fails with the reasons in `refused`, and records what was
+	/// asked, with the names of the headers sent.
 	#[derive(Debug, Default)]
 	pub(crate) struct Served {
 		pub(crate) bodies: Vec<(String, Vec<u8>)>,
+		pub(crate) refused: Vec<(String, String)>,
 		pub(crate) asked: Mutex<Vec<String>>,
+		pub(crate) headers: Mutex<Vec<(String, Vec<String>)>>,
 	}
 
 	impl Fetch for Served {
-		fn get(&self, url: &str, _headers: &[Header]) -> Result<Vec<u8>, FetchError> {
+		fn get(&self, url: &str, headers: &[Header]) -> Result<Vec<u8>, FetchError> {
 			if let Ok(mut asked) = self.asked.lock() {
 				asked.push(url.to_owned());
+			}
+			if let Ok(mut sent) = self.headers.lock() {
+				sent.push((
+					url.to_owned(),
+					headers.iter().map(|header| header.name().to_owned()).collect(),
+				));
+			}
+			let fail = |reason: &str| FetchError {
+				url: url.to_owned(),
+				reason: reason.to_owned(),
+			};
+			if let Some((_, reason)) = self.refused.iter().find(|(suffix, _)| url.ends_with(suffix)) {
+				return Err(fail(reason));
 			}
 			self
 				.bodies
 				.iter()
 				.find(|(suffix, _)| url.ends_with(suffix))
 				.map(|(_, body)| body.clone())
-				.ok_or_else(|| FetchError {
-					url: url.to_owned(),
-					reason: "the server answered HTTP 404".to_owned(),
-				})
+				.ok_or_else(|| fail("the server answered HTTP 404"))
 		}
 	}
 
@@ -962,8 +1296,44 @@ pub(crate) mod tests {
 				("/v99.0.0/SHA256SUMS.minisig".to_owned(), SIGNATURE.as_bytes().to_vec()),
 				(format!("/v99.0.0/{}", binary_name()), binary.to_vec()),
 			],
-			asked: Mutex::default(),
+			..Served::default()
 		}
+	}
+
+	/// The URL suffix of GitHub's latest release.
+	pub(crate) const GITHUB_LATEST: &str = "/repos/TuentyFaiv/cuilo/releases/latest";
+
+	/// The URL suffix of GitHub's newest releases.
+	pub(crate) const GITHUB_LIST: &str = "/repos/TuentyFaiv/cuilo/releases?per_page=10";
+
+	/// GitHub's answer for a release tagged `v<version>`, a pre-release when the version is one.
+	fn github_release(version: &str) -> String {
+		format!(
+			r#"{{"tag_name":"v{version}","name":"cuilo v{version}","draft":false,"prerelease":{},"assets":[]}}"#,
+			version.contains('-')
+		)
+	}
+
+	/// GitHub's answers when its latest release is `stable` and its newest releases are `listed`.
+	pub(crate) fn github(stable: Option<&str>, listed: &[&str]) -> Vec<(String, Vec<u8>)> {
+		let list = format!(
+			"[{}]",
+			listed
+				.iter()
+				.map(|version| github_release(version))
+				.collect::<Vec<_>>()
+				.join(",")
+		);
+		let mut bodies = vec![(GITHUB_LIST.to_owned(), list.into_bytes())];
+		if let Some(stable) = stable {
+			bodies.push((GITHUB_LATEST.to_owned(), github_release(stable).into_bytes()));
+		}
+		bodies
+	}
+
+	/// The channel file `name`'s URL, e.g. `https://dl.cuilo.dev/latest`.
+	pub(crate) fn channel_url(name: &str) -> String {
+		format!("{}/{name}", brand::DOWNLOAD_URL)
 	}
 
 	#[test]
@@ -1023,12 +1393,26 @@ pub(crate) mod tests {
 		assert_eq!(channel(&[0xff, 0xfe]), None);
 	}
 
-	/// Records the commands it is asked to run, finding only `found` on `PATH`.
+	/// Records the commands it is asked to run, finding only `found` on `PATH`, answering each query in
+	/// `answers` and failing the rest, with cargo installing into `cargo`.
 	#[derive(Debug, Default)]
 	struct Recorder {
 		found: Vec<&'static str>,
 		ran: RefCell<Vec<String>>,
 		fails: bool,
+		answers: Vec<(&'static str, String)>,
+		asked: RefCell<Vec<String>>,
+		cargo: Option<PathBuf>,
+	}
+
+	impl Recorder {
+		/// A recorder that answers `query` with `answer`.
+		fn answering(query: &'static str, answer: &Path) -> Self {
+			Self {
+				answers: vec![(query, answer.to_string_lossy().into_owned())],
+				..Self::default()
+			}
+		}
 	}
 
 	impl Runner for Recorder {
@@ -1041,20 +1425,66 @@ pub(crate) mod tests {
 			ensure!(!self.fails, "`{invocation}` failed (exit status: 1)");
 			Ok(())
 		}
+
+		fn output(&self, invocation: &Invocation) -> anyhow::Result<String> {
+			let query = invocation.to_string();
+			self.asked.borrow_mut().push(query.clone());
+			self
+				.answers
+				.iter()
+				.find(|(asked, _)| *asked == query)
+				.map(|(_, answer)| answer.clone())
+				.ok_or_else(|| anyhow!("`{query}` is not on PATH"))
+		}
+
+		fn cargo_root(&self) -> Option<PathBuf> {
+			self.cargo.clone()
+		}
 	}
 
+	/// The channel files naming `version`, with GitHub's releases agreeing.
 	fn channels(version: &str) -> Served {
+		let mut bodies = vec![
+			(channel_url("latest"), format!("{version}\n").into_bytes()),
+			(channel_url("latest-pre"), format!("{version}\n").into_bytes()),
+		];
+		bodies.extend(github((!version.contains('-')).then_some(version), &[version]));
 		Served {
-			bodies: vec![
-				("/latest".to_owned(), format!("{version}\n").into_bytes()),
-				("/latest-pre".to_owned(), format!("{version}\n").into_bytes()),
-			],
-			asked: Mutex::default(),
+			bodies,
+			..Served::default()
 		}
 	}
 
 	fn asked(fetch: &Served) -> usize {
 		fetch.asked.lock().map_or(usize::MAX, |asked| asked.len())
+	}
+
+	/// Whether `fetch` was asked for any file of a release, as opposed to the channels.
+	fn downloaded(fetch: &Served) -> bool {
+		fetch
+			.asked
+			.lock()
+			.map_or(true, |asked| asked.iter().any(|url| url.contains("/v99.0.0/")))
+	}
+
+	/// A file standing in for a copy of cuilo at `path` inside `dir`.
+	fn copy_at(dir: &Path, path: &str) -> anyhow::Result<PathBuf> {
+		let exe = dir.join(path);
+		fs::create_dir_all(exe.parent().ok_or_else(|| anyhow!("no folder"))?)?;
+		fs::write(&exe, "current")?;
+		Ok(exe)
+	}
+
+	/// A copy of cuilo in the npm prefix `dir/prefix`, and a recorder whose npm names that prefix.
+	fn npm_global(dir: &Path) -> anyhow::Result<(PathBuf, Recorder)> {
+		let exe = copy_at(
+			dir,
+			"prefix/lib/node_modules/@cuilo/cli/node_modules/@cuilo/cli-linux-x64/bin/cuilo",
+		)?;
+		Ok((
+			exe,
+			Recorder::answering("npm root --global", &dir.join("prefix/lib/node_modules")),
+		))
 	}
 
 	#[test]
@@ -1069,7 +1499,7 @@ pub(crate) mod tests {
 
 		assert!(!outcome.upgraded);
 		assert_eq!(fs::read(&exe)?, b"current");
-		assert_eq!(asked(&fetch), 1, "it downloaded more than the channel");
+		assert!(!downloaded(&fetch), "it downloaded more than the channel");
 		Ok(())
 	}
 
@@ -1079,11 +1509,10 @@ pub(crate) mod tests {
 		let script = dir.path().join("cuilo");
 		fs::write(&script, "current")?;
 		fs::write(script.with_file_name(brand::INSTALL_RECEIPT), "{}")?;
-		let npm = Path::new("/usr/local/lib/node_modules/@cuilo/cli-linux-x64/bin/cuilo");
+		let (npm, runner) = npm_global(dir.path())?;
 		let fetch = channels("99.0.0-beta.1");
-		let runner = Recorder::default();
 
-		for exe in [script.as_path(), npm] {
+		for exe in [script.as_path(), npm.as_path()] {
 			let error = run(&fetch, exe, &CURRENT, false, None, &runner)
 				.err()
 				.map(|error| error.to_string())
@@ -1097,15 +1526,201 @@ pub(crate) mod tests {
 		assert!(runner.ran.borrow().is_empty());
 		assert_eq!(asked(&fetch), 2, "it went past the channel");
 
-		let pre = run(&fetch, npm, &version("2.0.0-beta.1"), false, None, &runner)?;
+		let pre = run(&fetch, &npm, &version("2.0.0-beta.1"), false, None, &runner)?;
 		assert_eq!(*runner.ran.borrow(), ["npm install --global @cuilo/cli@99.0.0-beta.1"]);
-		let stable = run(&channels("99.0.0"), npm, &CURRENT, false, None, &runner)?;
+		let stable = run(&channels("99.0.0"), &npm, &CURRENT, false, None, &runner)?;
 		assert!(pre.upgraded && stable.upgraded);
 		assert_eq!(
 			runner.ran.borrow().last().map(String::as_str),
 			Some("npm install --global @cuilo/cli@99.0.0")
 		);
 		Ok(())
+	}
+
+	#[test]
+	fn run_should_move_only_when_github_s_releases_agree_with_the_channel() -> anyhow::Result<()> {
+		let dir = tempfile::tempdir()?;
+		let (npm, runner) = npm_global(dir.path())?;
+		let served = |channel: &str, stable: Option<&str>, listed: &[&str]| {
+			let mut bodies = vec![
+				(channel_url("latest"), format!("{channel}\n").into_bytes()),
+				(channel_url("latest-pre"), format!("{channel}\n").into_bytes()),
+			];
+			bodies.extend(github(stable, listed));
+			Served {
+				bodies,
+				..Served::default()
+			}
+		};
+		let error = |fetch: &Served, current: &Version| {
+			run(fetch, &npm, current, false, None, &runner)
+				.err()
+				.map(|error| error.to_string())
+				.unwrap_or_default()
+		};
+		let beta = version("2.0.0-beta.1");
+
+		assert_eq!(
+			error(&served("99.0.0", Some("98.0.0"), &[]), &CURRENT),
+			"cuilo stays at 2.0.0: dl.cuilo.dev/latest names 99.0.0, but GitHub's newest stable release is 98.0.0"
+		);
+		assert_eq!(
+			error(&served("99.0.0", None, &[]), &CURRENT),
+			"cuilo stays at 2.0.0: dl.cuilo.dev/latest names 99.0.0, but GitHub has no stable release"
+		);
+		assert_eq!(
+			error(&served("2.0.0", Some("2.1.0"), &[]), &CURRENT),
+			"cuilo stays at 2.0.0: dl.cuilo.dev/latest names 2.0.0, but GitHub's newest stable release is 2.1.0",
+			"a channel frozen at this version went unnoticed"
+		);
+		assert_eq!(
+			error(
+				&served("99.0.0-beta.2", None, &["99.0.0-beta.3", "99.0.0-beta.2"]),
+				&beta
+			),
+			"cuilo stays at 2.0.0-beta.1: dl.cuilo.dev/latest-pre names 99.0.0-beta.2, but GitHub's newest release is 99.0.0-beta.3"
+		);
+		assert!(runner.ran.borrow().is_empty(), "it moved without GitHub's agreement");
+
+		let older = run(
+			&served("1.0.0", Some("1.5.0"), &[]),
+			&npm,
+			&CURRENT,
+			false,
+			None,
+			&runner,
+		)?;
+		assert!(
+			!older.upgraded,
+			"neither source names a newer release, so nothing is held"
+		);
+		let backport = run(
+			&served("99.0.0-beta.2", None, &["98.0.1", "99.0.0-beta.2", "99.0.0-beta.1"]),
+			&npm,
+			&beta,
+			false,
+			None,
+			&runner,
+		)?;
+		assert!(
+			backport.upgraded,
+			"the highest listed version did not count as the newest"
+		);
+		assert_eq!(*runner.ran.borrow(), ["npm install --global @cuilo/cli@99.0.0-beta.2"]);
+		Ok(())
+	}
+
+	#[test]
+	fn run_should_stay_and_say_why_when_github_cannot_be_asked() -> anyhow::Result<()> {
+		let dir = tempfile::tempdir()?;
+		let (npm, runner) = npm_global(dir.path())?;
+		let channel = |refused: &str| Served {
+			bodies: vec![(channel_url("latest"), b"99.0.0\n".to_vec())],
+			refused: vec![(GITHUB_LATEST.to_owned(), refused.to_owned())],
+			..Served::default()
+		};
+		let error = |fetch: &Served| {
+			run(fetch, &npm, &CURRENT, false, None, &runner)
+				.err()
+				.map(|error| error.to_string())
+				.unwrap_or_default()
+		};
+
+		for status in ["403", "429"] {
+			let message = error(&channel(&format!("the server answered HTTP {status}")));
+			assert!(
+				message.starts_with("cuilo stays at 2.0.0: GitHub could not confirm the 99.0.0 that dl.cuilo.dev/latest names")
+					&& message.contains(&format!(
+						"GitHub's API answered HTTP {status}, most likely because its limit of 60 requests an hour"
+					)) && message.ends_with("try again later, or pick a release with `cuilo upgrade --version <version>`"),
+				"{message}"
+			);
+		}
+		let offline = error(&channel("connection refused"));
+		assert!(
+			offline.contains(
+				"(could not download `https://api.github.com/repos/TuentyFaiv/cuilo/releases/latest`: connection refused)"
+			),
+			"{offline}"
+		);
+		let mut garbled = channel("unused");
+		garbled.refused.clear();
+		garbled.bodies.push((GITHUB_LATEST.to_owned(), b"<html>".to_vec()));
+		assert!(error(&garbled).contains("GitHub's answer is not a list of releases"));
+		let still = error(&Served {
+			bodies: vec![(channel_url("latest"), b"2.0.0\n".to_vec())],
+			refused: vec![(GITHUB_LATEST.to_owned(), "timed out".to_owned())],
+			..Served::default()
+		});
+		assert!(still.contains("GitHub could not confirm the 2.0.0"), "{still}");
+		assert!(runner.ran.borrow().is_empty());
+		Ok(())
+	}
+
+	#[test]
+	fn run_should_send_github_s_headers_to_github_only() -> anyhow::Result<()> {
+		let dir = tempfile::tempdir()?;
+		let (npm, runner) = npm_global(dir.path())?;
+		let fetch = channels("99.0.0");
+
+		run(&fetch, &npm, &CURRENT, true, None, &runner)?;
+
+		let sent = fetch.headers.lock().map(|sent| sent.clone()).unwrap_or_default();
+		assert_eq!(
+			sent,
+			[
+				(channel_url("latest"), Vec::new()),
+				(
+					format!("https://api.github.com{GITHUB_LATEST}"),
+					vec!["Accept".to_owned(), "X-GitHub-Api-Version".to_owned()]
+				),
+			]
+		);
+		Ok(())
+	}
+
+	#[test]
+	fn held_should_matter_only_when_a_source_names_a_newer_release() {
+		let disagree = |channel: &str, github: Option<&str>| Held::Disagree {
+			pre: false,
+			channel: version(channel),
+			github: github.map(version),
+		};
+		let unconfirmed = Held::Unconfirmed {
+			pre: true,
+			channel: version("2.1.0-beta.1"),
+			reason: "timed out".to_owned(),
+		};
+
+		assert!(disagree("2.1.0", Some("2.0.5")).matters(&CURRENT));
+		assert!(disagree("1.9.0", Some("2.0.1")).matters(&CURRENT));
+		assert!(!disagree("1.9.0", Some("2.0.0")).matters(&CURRENT));
+		assert!(!disagree("1.9.0", None).matters(&CURRENT));
+		assert!(unconfirmed.matters(&version("2.1.0-alpha.1")));
+		assert!(!unconfirmed.matters(&version("2.1.0-beta.1")));
+		assert_eq!(
+			unconfirmed.to_string(),
+			"GitHub could not confirm the 2.1.0-beta.1 that dl.cuilo.dev/latest-pre names (timed out)"
+		);
+	}
+
+	#[test]
+	fn held_should_find_the_channel_behind_only_when_github_names_a_newer_release() {
+		let disagree = |channel: &str, github: Option<&str>| Held::Disagree {
+			pre: false,
+			channel: version(channel),
+			github: github.map(version),
+		};
+		let unconfirmed = Held::Unconfirmed {
+			pre: false,
+			channel: version("2.0.0"),
+			reason: "timed out".to_owned(),
+		};
+
+		assert!(disagree("2.0.0", Some("2.1.0")).channel_behind());
+		assert!(!disagree("2.1.0", Some("2.0.5")).channel_behind());
+		assert!(!disagree("2.1.0", None).channel_behind());
+		assert!(!unconfirmed.channel_behind());
 	}
 
 	/// How a copy at `path` was installed, where the files in `files` exist and `PATH` is empty.
@@ -1563,6 +2178,7 @@ pub(crate) mod tests {
 			install,
 			upgraded: false,
 			command: None,
+			note: None,
 		};
 
 		let project = serde_json::to_value(outcome(Install::Project {
@@ -1589,83 +2205,6 @@ pub(crate) mod tests {
 			(&unknown["install"], &unknown["kind"]),
 			(&"unknown".into(), &serde_json::Value::Null)
 		);
-		Ok(())
-	}
-
-	#[test]
-	fn extensions_should_keep_the_runnable_ones_pathext_lists_on_windows_only() {
-		let listed = extensions(true, Some(OsStr::new(".COM;.EXE;.BAT;.CMD;.VBS;.JS;.PY")));
-
-		assert_eq!(listed, [".com", ".exe", ".bat", ".cmd"]);
-		assert_eq!(extensions(true, Some(OsStr::new(".CMD;.EXE"))), [".cmd", ".exe"]);
-		assert_eq!(extensions(true, None), [".com", ".exe", ".bat", ".cmd"]);
-		assert_eq!(extensions(false, Some(OsStr::new(".EXE"))), [""]);
-	}
-
-	#[test]
-	fn find_should_take_the_windows_shim_and_the_unix_script_from_path() -> anyhow::Result<()> {
-		let dir = tempfile::tempdir()?;
-		let empty = tempfile::tempdir()?;
-		for file in ["npm", "npm.cmd", "npm.ps1", "bun.exe", "cargo-binstall"] {
-			fs::write(dir.path().join(file), "")?;
-		}
-		let path = env::join_paths([Path::new("relative"), empty.path(), dir.path()])?;
-		let windows = extensions(true, None);
-		let unix = extensions(false, None);
-
-		assert_eq!(find("npm", Some(&path), &windows), Some(dir.path().join("npm.cmd")));
-		assert_eq!(find("bun", Some(&path), &windows), Some(dir.path().join("bun.exe")));
-		assert_eq!(find("npm", Some(&path), &unix), Some(dir.path().join("npm")));
-		assert_eq!(
-			find("cargo-binstall", Some(&path), &unix),
-			Some(dir.path().join("cargo-binstall"))
-		);
-		assert_eq!(find("cargo-binstall", Some(&path), &windows), None);
-		assert_eq!(find("yarn", Some(&path), &unix), None);
-		assert_eq!(find("npm", None, &unix), None);
-		Ok(())
-	}
-
-	#[test]
-	fn program_should_take_only_a_file_on_path_on_windows() -> anyhow::Result<()> {
-		let dir = tempfile::tempdir()?;
-		fs::write(dir.path().join("npm.cmd"), "")?;
-		let path = env::join_paths([Path::new("relative"), dir.path()])?;
-		let relative = env::join_paths([Path::new("."), Path::new("relative")])?;
-		let error = |path: &OsStr| {
-			program("npm", true, Some(path), None)
-				.err()
-				.map(|error| error.to_string())
-		};
-
-		assert_eq!(program("npm", true, Some(&path), None)?, dir.path().join("npm.cmd"));
-		assert_eq!(error(&relative).as_deref(), Some("`npm` is not on PATH"));
-		assert_eq!(error(OsStr::new("")).as_deref(), Some("`npm` is not on PATH"));
-		assert_eq!(program("npm", false, Some(&relative), None)?, PathBuf::from("npm"));
-		Ok(())
-	}
-
-	#[test]
-	fn neutral_dir_should_take_the_cache_else_home_and_never_a_relative_folder() -> anyhow::Result<()> {
-		let dir = tempfile::tempdir()?;
-		let cache = dir.path().join("cache/cuilo");
-		let home = dir.path().join("home");
-		let file = dir.path().join("file");
-		fs::write(&file, "")?;
-
-		assert_eq!(
-			neutral_dir(Some(cache.clone()), Some(home.clone())),
-			Some(cache.clone())
-		);
-		assert!(cache.is_dir(), "the cache folder was not created");
-		assert_eq!(
-			neutral_dir(Some(PathBuf::from("cache")), Some(home.clone())),
-			Some(home.clone())
-		);
-		assert_eq!(neutral_dir(Some(file.join("cuilo")), Some(home.clone())), Some(home));
-		assert_eq!(neutral_dir(None, Some(PathBuf::from("home"))), None);
-		assert_eq!(neutral_dir(None, None), None);
-		assert!(!Path::new("cache").exists(), "it created a folder in the current one");
 		Ok(())
 	}
 
@@ -1788,24 +2327,211 @@ pub(crate) mod tests {
 
 	#[test]
 	fn run_should_install_the_newest_release_with_the_package_manager() -> anyhow::Result<()> {
+		let dir = tempfile::tempdir()?;
 		let fetch = channels("99.0.0");
-		let runner = Recorder::default();
-		let exe = Path::new("/Users/me/.bun/install/global/node_modules/@cuilo/cli-darwin-arm64/bin/cuilo");
+		let exe = copy_at(
+			dir.path(),
+			".bun/install/global/node_modules/@cuilo/cli-darwin-arm64/bin/cuilo",
+		)?;
+		let runner = Recorder::answering("bun pm bin -g", &dir.path().join(".bun/bin"));
 
-		let outcome = run(&fetch, exe, &CURRENT, false, None, &runner)?;
+		let outcome = run(&fetch, &exe, &CURRENT, false, None, &runner)?;
 
 		assert!(outcome.upgraded);
+		assert_eq!(*runner.asked.borrow(), ["bun pm bin -g"]);
 		assert_eq!(*runner.ran.borrow(), ["bun add --global @cuilo/cli@99.0.0"]);
-		assert_eq!(
-			asked(&fetch),
-			1,
-			"only the channel is read; the package manager downloads"
+		assert!(
+			!downloaded(&fetch),
+			"only the channel and GitHub are read; the package manager downloads"
 		);
 		let json = serde_json::to_value(&outcome)?;
 		assert_eq!((&json["install"], &json["kind"]), (&"bun".into(), &"global".into()));
 		assert_eq!(json["available"], "99.0.0");
 		assert_eq!(json["command"], "bun add --global @cuilo/cli@99.0.0");
 		Ok(())
+	}
+
+	#[test]
+	fn run_should_confirm_each_package_manager_s_global_folder() -> anyhow::Result<()> {
+		let dir = tempfile::tempdir()?;
+		let target = version("99.0.0");
+		let cases = [
+			(
+				"yarn/global/node_modules/@cuilo/cli-linux-x64/bin/cuilo",
+				"yarn global dir",
+				"yarn",
+				"yarn global add @cuilo/cli@99.0.0",
+			),
+			(
+				"pnpm/global/5/node_modules/.pnpm/@cuilo+cli-linux-x64@2.0.0/node_modules/@cuilo/cli-linux-x64/bin/cuilo",
+				"pnpm root --global",
+				"pnpm/global/5/node_modules",
+				"pnpm add --global @cuilo/cli@99.0.0",
+			),
+			(
+				"homebrew/Cellar/cuilo/2.0.0/bin/cuilo",
+				"brew --cellar",
+				"homebrew/Cellar",
+				"brew upgrade tuentyfaiv/tap/cuilo",
+			),
+		];
+
+		for (path, query, answer, command) in cases {
+			let exe = copy_at(dir.path(), path)?;
+			let runner = Recorder::answering(query, &dir.path().join(answer));
+			let wanted = (!command.starts_with("brew")).then_some(&target);
+			let outcome = run(&channels("99.0.0"), &exe, &CURRENT, false, wanted, &runner)?;
+			assert!(outcome.upgraded, "{path}");
+			assert_eq!(*runner.ran.borrow(), [command]);
+		}
+
+		let cargo = copy_at(dir.path(), "home/.cargo/bin/cuilo")?;
+		let runner = Recorder {
+			cargo: Some(dir.path().join("home/.cargo")),
+			..Recorder::default()
+		};
+		run(&Served::default(), &cargo, &CURRENT, false, Some(&target), &runner)?;
+		assert_eq!(*runner.ran.borrow(), ["cargo install cuilo --locked --version 99.0.0"]);
+		assert!(runner.asked.borrow().is_empty(), "cargo was asked something");
+		Ok(())
+	}
+
+	#[test]
+	fn run_should_treat_a_project_copy_in_a_folder_named_like_a_global_one_as_the_project_s() -> anyhow::Result<()> {
+		let dir = tempfile::tempdir()?;
+		let home = dir.path().join("home/.config/yarn/global");
+		fs::create_dir_all(&home)?;
+		let project = dir.path().join("code/app/yarn/global");
+		let exe = copy_at(&project, "node_modules/@cuilo/cli-linux-x64/bin/cuilo")?;
+		fs::write(project.join("package.json"), "{}")?;
+		let runner = Recorder::answering("yarn global dir", &home);
+		let target = version("99.0.0");
+
+		let outcome = run(&Served::default(), &exe, &CURRENT, false, Some(&target), &runner)?;
+
+		assert!(!outcome.upgraded);
+		assert!(runner.ran.borrow().is_empty(), "it ran Yarn's global upgrade");
+		assert_eq!(
+			outcome.install,
+			Install::Project {
+				manager: Manager::Yarn,
+				root: project.to_string_lossy().into_owned(),
+			}
+		);
+		assert_eq!(outcome.command.as_deref(), Some("yarn add --dev @cuilo/cli@99.0.0"));
+		let note = outcome.note.unwrap_or_default();
+		assert!(
+			note.starts_with(&format!(
+				"Yarn installs into {}, which does not hold this copy",
+				home.display()
+			)) && note.ends_with("so `cuilo upgrade` leaves it alone"),
+			"{note}"
+		);
+		Ok(())
+	}
+
+	#[test]
+	fn run_should_leave_a_copy_alone_when_its_package_manager_cannot_say_where_it_installs() -> anyhow::Result<()> {
+		let dir = tempfile::tempdir()?;
+		let exe = copy_at(dir.path(), "app/node_modules/@cuilo/cli-linux-x64/bin/cuilo")?;
+		let homebrew = copy_at(dir.path(), "code/homebrew/cuilo")?;
+		let target = version("99.0.0");
+		let silent = Recorder::default();
+		let elsewhere = Recorder::answering("brew --cellar", &dir.path().join("opt/homebrew/Cellar"));
+		fs::create_dir_all(dir.path().join("opt/homebrew/Cellar"))?;
+
+		let npm = run(&Served::default(), &exe, &CURRENT, false, Some(&target), &silent)?;
+		let brew = run(&channels("99.0.0"), &homebrew, &CURRENT, false, None, &elsewhere)?;
+
+		assert!(silent.ran.borrow().is_empty() && elsewhere.ran.borrow().is_empty());
+		assert_eq!(npm.command.as_deref(), Some("npm install --save-dev @cuilo/cli@99.0.0"));
+		assert!(
+			npm.note.as_deref().is_some_and(
+				|note| note.starts_with("could not ask npm where it installs (`npm root --global` is not on PATH)")
+			),
+			"{:?}",
+			npm.note
+		);
+		assert_eq!(brew.install, Install::Unconfirmed(Box::new(Install::Homebrew)));
+		assert_eq!(brew.command.as_deref(), Some("brew upgrade tuentyfaiv/tap/cuilo"));
+		assert_eq!(
+			brew.install.hint(&target, true),
+			"this copy is not where Homebrew installs; if Homebrew installed it, run `brew upgrade tuentyfaiv/tap/cuilo`"
+		);
+		let json = serde_json::to_value(&brew)?;
+		assert_eq!(
+			(&json["install"], &json["kind"]),
+			(&"homebrew".into(), &serde_json::Value::Null)
+		);
+		Ok(())
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn run_should_confirm_a_pnpm_global_install_kept_in_its_global_virtual_store() -> anyhow::Result<()> {
+		use std::os::unix::fs::symlink;
+
+		let dir = tempfile::tempdir()?;
+		let links = dir.path().join("pnpm/store/v11/links/@cuilo");
+		let exe = copy_at(
+			&links,
+			"cli-linux-x64/2.0.0/4f1c/node_modules/@cuilo/cli-linux-x64/bin/cuilo",
+		)?;
+		let wrapper = links.join("cli/2.0.0/9a2b/node_modules/@cuilo");
+		fs::create_dir_all(wrapper.join("cli"))?;
+		symlink(
+			links.join("cli-linux-x64/2.0.0/4f1c/node_modules/@cuilo/cli-linux-x64"),
+			wrapper.join("cli-linux-x64"),
+		)?;
+		let global = dir.path().join("pnpm/global/v11/1f3c/node_modules");
+		fs::create_dir_all(global.join("@cuilo"))?;
+		symlink(wrapper.join("cli"), global.join("@cuilo/cli"))?;
+		let other = dir.path().join("pnpm/global/v11/other/node_modules");
+		fs::create_dir_all(&other)?;
+		let target = version("99.0.0");
+
+		let confirmed = Recorder::answering("pnpm root --global", &global);
+		let unrelated = Recorder::answering("pnpm root --global", &other);
+		run(&Served::default(), &exe, &CURRENT, false, Some(&target), &confirmed)?;
+		let left = run(&Served::default(), &exe, &CURRENT, false, Some(&target), &unrelated)?;
+
+		assert_eq!(*confirmed.ran.borrow(), ["pnpm add --global @cuilo/cli@99.0.0"]);
+		assert!(unrelated.ran.borrow().is_empty());
+		assert_eq!(left.install.kind(), Some(Kind::Project));
+		Ok(())
+	}
+
+	#[test]
+	fn cargo_root_should_follow_cargo_s_variables_then_the_home_folder() {
+		let dir = std::env::temp_dir();
+		let vars = |pairs: &'static [(&'static str, &'static str)]| {
+			move |name: &str| {
+				pairs
+					.iter()
+					.find(|(key, _)| *key == name)
+					.map(|(_, value)| OsString::from(value))
+			}
+		};
+		let absolute = |path: &str| dir.join(path);
+
+		assert_eq!(
+			cargo_root(vars(&[("CARGO_INSTALL_ROOT", "")]), Some(absolute("home"))),
+			Some(absolute("home/.cargo"))
+		);
+		assert_eq!(cargo_root(vars(&[]), None), None);
+		assert_eq!(
+			cargo_root(vars(&[("CARGO_HOME", "relative")]), Some(absolute("home"))),
+			None,
+			"a relative folder counted"
+		);
+		let root = absolute("root");
+		let home = absolute("cargo");
+		let both = move |name: &str| match name {
+			"CARGO_INSTALL_ROOT" => Some(root.clone().into_os_string()),
+			"CARGO_HOME" => Some(home.clone().into_os_string()),
+			_ => None,
+		};
+		assert_eq!(cargo_root(both, None), Some(dir.join("root")));
 	}
 
 	#[test]
@@ -1817,17 +2543,17 @@ pub(crate) mod tests {
 
 		assert!(!outcome.upgraded);
 		assert_eq!(outcome.command, None);
-		assert!(runner.ran.borrow().is_empty());
+		assert!(runner.ran.borrow().is_empty() && runner.asked.borrow().is_empty());
 		Ok(())
 	}
 
 	#[test]
 	fn run_should_only_report_the_command_with_check() -> anyhow::Result<()> {
+		let dir = tempfile::tempdir()?;
 		let fetch = channels("99.0.0");
-		let runner = Recorder::default();
-		let exe = Path::new(r"C:\Users\me\AppData\Roaming\npm\node_modules\@cuilo\cli-win32-x64\bin\cuilo.exe");
+		let (exe, runner) = npm_global(dir.path())?;
 
-		let outcome = run(&fetch, exe, &CURRENT, true, None, &runner)?;
+		let outcome = run(&fetch, &exe, &CURRENT, true, None, &runner)?;
 
 		assert!(!outcome.upgraded);
 		assert_eq!(
@@ -1857,8 +2583,8 @@ pub(crate) mod tests {
 		assert!(!newest.upgraded);
 		assert_eq!(newest.command.as_deref(), Some("npx @cuilo/cli@latest"));
 		assert_eq!(chosen.command.as_deref(), Some("npx @cuilo/cli@99.0.0"));
-		assert!(runner.ran.borrow().is_empty());
-		assert_eq!(asked(&fetch), 1, "only the channel is read");
+		assert!(runner.ran.borrow().is_empty() && runner.asked.borrow().is_empty());
+		assert!(!downloaded(&fetch), "only the channel and GitHub are read");
 		assert_eq!(serde_json::to_value(&newest)?["kind"], "ephemeral");
 		Ok(())
 	}
@@ -1891,11 +2617,12 @@ pub(crate) mod tests {
 
 	#[test]
 	fn run_should_refuse_a_version_for_homebrew_before_any_download() -> anyhow::Result<()> {
+		let dir = tempfile::tempdir()?;
 		let fetch = channels("99.0.0");
-		let runner = Recorder::default();
-		let exe = Path::new("/opt/homebrew/Cellar/cuilo/2.0.0/bin/cuilo");
+		let exe = copy_at(dir.path(), "homebrew/Cellar/cuilo/2.0.0/bin/cuilo")?;
+		let runner = Recorder::answering("brew --cellar", &dir.path().join("homebrew/Cellar"));
 
-		let error = run(&fetch, exe, &CURRENT, false, Some(&version("99.0.0")), &runner)
+		let error = run(&fetch, &exe, &CURRENT, false, Some(&version("99.0.0")), &runner)
 			.err()
 			.map(|error| error.to_string())
 			.unwrap_or_default();
@@ -1903,7 +2630,7 @@ pub(crate) mod tests {
 		assert_eq!(asked(&fetch), 0);
 		assert!(runner.ran.borrow().is_empty());
 
-		let outcome = run(&fetch, exe, &CURRENT, false, None, &runner)?;
+		let outcome = run(&fetch, &exe, &CURRENT, false, None, &runner)?;
 		assert!(outcome.upgraded);
 		assert_eq!(*runner.ran.borrow(), ["brew upgrade tuentyfaiv/tap/cuilo"]);
 		Ok(())
@@ -1911,16 +2638,21 @@ pub(crate) mod tests {
 
 	#[test]
 	fn run_should_prefer_cargo_binstall_when_it_is_on_path() -> anyhow::Result<()> {
-		let exe = Path::new("/home/me/.cargo/bin/cuilo");
+		let dir = tempfile::tempdir()?;
+		let exe = copy_at(dir.path(), ".cargo/bin/cuilo")?;
 		let target = version("99.0.0");
 		let with = Recorder {
 			found: vec!["cargo-binstall"],
+			cargo: Some(dir.path().join(".cargo")),
 			..Recorder::default()
 		};
-		let without = Recorder::default();
+		let without = Recorder {
+			cargo: Some(dir.path().join(".cargo")),
+			..Recorder::default()
+		};
 
-		run(&Served::default(), exe, &CURRENT, false, Some(&target), &with)?;
-		run(&Served::default(), exe, &CURRENT, false, Some(&target), &without)?;
+		run(&Served::default(), &exe, &CURRENT, false, Some(&target), &with)?;
+		run(&Served::default(), &exe, &CURRENT, false, Some(&target), &without)?;
 
 		assert_eq!(
 			*with.ran.borrow(),
@@ -1931,16 +2663,14 @@ pub(crate) mod tests {
 	}
 
 	#[test]
-	fn run_should_fail_naming_the_command_when_the_package_manager_fails() {
-		let runner = Recorder {
-			fails: true,
-			..Recorder::default()
-		};
-		let exe = Path::new("/usr/local/lib/node_modules/@cuilo/cli-linux-x64/bin/cuilo");
+	fn run_should_fail_naming_the_command_when_the_package_manager_fails() -> anyhow::Result<()> {
+		let dir = tempfile::tempdir()?;
+		let (exe, mut runner) = npm_global(dir.path())?;
+		runner.fails = true;
 
 		let error = run(
 			&Served::default(),
-			exe,
+			&exe,
 			&CURRENT,
 			false,
 			Some(&version("99.0.0")),
@@ -1954,5 +2684,6 @@ pub(crate) mod tests {
 			error.contains("`npm install --global @cuilo/cli@99.0.0` failed"),
 			"{error}"
 		);
+		Ok(())
 	}
 }

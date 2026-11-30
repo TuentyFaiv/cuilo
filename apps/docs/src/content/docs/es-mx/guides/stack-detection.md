@@ -23,45 +23,19 @@ cuilo detect
 ```
 
 ```text
-{
-  "stack": {
-    "framework": [
-      "next",
-      "react"
-    ],
-    "language": [
-      "typescript"
-    ],
-    "runtime": [
-      "bun"
-    ],
-    "database": [
-      "drizzle"
-    ],
-    "styling": [
-      "tailwind"
-    ],
-    "package_manager": [
-      "bun"
-    ],
-    "testing": [
-      "vitest"
-    ],
-    "formatter": [
-      "biome"
-    ],
-    "import_style": [
-      "imports-extensionless"
-    ]
-  },
-  "env": [
-    "API_TOKEN",
-    "DATABASE_URL"
-  ]
-}
+framework        next, react
+language         typescript
+runtime          bun
+database         drizzle
+styling          tailwind
+package_manager  bun
+testing          vitest
+formatter        biome
+import_style     imports-extensionless
+env              API_TOKEN, DATABASE_URL
 ```
 
-`cuilo detect` siempre imprime JSON. Solo lee archivos y no corre nada.
+Cada línea es un dato y sus valores, y al final va `env`, los nombres de variables de `.env.example`. Los datos sin valores no aparecen. `cuilo --json detect` imprime lo mismo en JSON, con los valores de cada dato en una lista, como los escribe `stack` en `cuilo.json`. cuilo solo lee archivos y no corre nada.
 
 ## Los datos
 
@@ -101,7 +75,8 @@ Algunas reglas deciden los datos menos obvios:
 - El gestor de paquetes de JavaScript sale de `packageManager` en `package.json`. Si no está, cuilo busca `bun.lock`, `pnpm-lock.yaml`, `yarn.lock` y `package-lock.json`, en ese orden. Si no encuentra ninguno, usa `deno` en un proyecto de Deno y `npm` en cualquier otro.
 - El gestor de paquetes de Python es `uv` si hay un `uv.lock`, `poetry` si hay configuración de Poetry o un `poetry.lock`, `pdm` si hay un `pdm.lock`, `pipenv` si hay un `Pipfile`, y `pip` en cualquier otro caso.
 - Los frameworks con ORM propio lo agregan: Rails agrega `activerecord`, Laravel agrega `eloquent` y Django agrega `django-orm`.
-- Echo y Solid también agregan su versión mayor, como `echo-v5` o `solid-v2`, porque sus versiones mayores necesitan código distinto. La de Echo sale del `/v4` o `/v5` con que termina la ruta de su módulo en `go.mod`, y la de Solid, del rango de `solid-js` en `package.json`, como `^1.9.5` para `solid-v1`. Un rango que abarca varias versiones mayores, una etiqueta como `latest` y un protocolo como `catalog:` o `workspace:` no dan ninguna.
+- Echo y Solid también agregan su versión mayor, como `echo-v5` o `solid-v2`, porque sus versiones mayores necesitan código distinto. La de Echo sale del `/v4` o `/v5` con que termina la ruta de su módulo en `go.mod` o, en una ruta sin él, de la versión que requiere, como `echo-v3` para `v3.3.10+incompatible`, y la de Solid, del rango de `solid-js` en `package.json` o en un import `npm:solid-js@…` de Deno, como `^1.9.5` para `solid-v1`.
+- Cuando ese rango no nombra una sola versión mayor, como pasa con `catalog:`, `workspace:`, `latest`, `>=1.7` y `^1 || ^2`, la de Solid sale de la versión instalada: primero `node_modules/solid-js/package.json`, luego el lockfile del gestor de paquetes del proyecto y luego los demás lockfiles, en el orden `bun.lock`, `pnpm-lock.yaml`, `yarn.lock`, `package-lock.json` y `deno.lock`. cuilo no lee ninguno a través de enlaces simbólicos, así que en el `node_modules` enlazado de pnpm responde el lockfile, y omite un `package.json` de más de 1 MiB, un lockfile de más de 32 MiB y cualquiera de ellos que no pueda leer, como uno sin permiso de lectura.
 - Los formateadores salen de las dependencias y de archivos de configuración como `biome.json`, `.prettierrc`, `eslint.config.js`, `dprint.json`, `ruff.toml` o `rustfmt.toml`, en un proyecto de cualquier lenguaje. Los proyectos de Rust también reciben `rustfmt`, y los de Go reciben `gofmt`.
 - `import_style` sale del `tsconfig.json` de la raíz, o de Deno. Luego cada pieza usa el de su propia carpeta. Consulta [Imports relativos en el código generado](#imports-relativos-en-el-código-generado).
 - Otros ecosistemas, como Elixir o .NET, no reciben ningún dato.
@@ -159,7 +134,13 @@ Una variante escrita para una versión mayor la nombra, como la variante `solid`
 error: no variant matches this project: the variants for solid need solid-v2, and the project has solid-v1; available: angular, qwik, solid, astro, svelte, vue, react, lit, leptos, dioxus, yew, flutter, compose-multiplatform, compose, swiftui-package, swiftui
 ```
 
-Cuando `package.json` no da una versión que cuilo pueda leer, como `catalog:`, el mensaje lo dice, y puedes poner la versión mayor en `cuilo.json`, como en `"framework": ["solid", "solid-v2"]`. Consulta [Sobrescribe la detección](#sobrescribe-la-detección).
+Cuando nada indica la versión mayor, por ejemplo con `catalog:` en un paquete de SolidStart de un monorepo cuyos `node_modules` y lockfile están en una carpeta superior, el mensaje lo dice y explica cómo ponerla en `cuilo.json`. La lista de `framework` que sugiere conserva los frameworks que cuilo detectó, porque un dato que pones ahí reemplaza los valores detectados. Consulta [Sobrescribe la detección](#sobrescribe-la-detección):
+
+```text
+error: no variant matches this project: the variants for solid need solid-v2, and cuilo cannot read which solid version the project has (set it in cuilo.json, as in "stack": {"framework": ["solid", "solidstart", "solid-v2"]}); available: angular, qwik, solid, astro, svelte, vue, react, lit, leptos, dioxus, yew, flutter, compose-multiplatform, compose, swiftui-package, swiftui
+```
+
+Una variante también puede listar las carpetas donde escribe, en orden de preferencia. La variante de Compose Multiplatform del pack `ui` lista `shared` y luego `composeApp`, para la estructura actual del asistente de KMP y la anterior. cuilo elige el módulo cuyo `build.gradle.kts` o `build.gradle` aplica Compose, con el plugin de Compose Multiplatform (`org.jetbrains.compose`) o el compilador de Compose (`org.jetbrains.kotlin.plugin.compose`), escrito como `id`, como `kotlin("plugin.compose")` o como un alias de `libs.plugins` de `gradle/libs.versions.toml`, por ejemplo `alias(libs.plugins.composeMultiplatform)`. Un plugin declarado con `apply false`, también como `.apply(false)` en la línea siguiente, no cuenta. Así, en un proyecto anterior con la interfaz en `composeApp` y un módulo `shared` simple que comparte con un servidor, las piezas van a `composeApp`. Cuando ambos módulos aplican Compose, o ninguno lo hace, cuilo toma `shared` y luego `composeApp`.
 
 Para elegir una variante en un solo comando, pasa `--variant`. Consulta [Packs y piezas](/es-mx/guides/packs-and-pieces/#elige-una-variante).
 
@@ -208,26 +189,11 @@ Agrega `stack` a `cuilo.json` cuando la detección se equivoca con tu proyecto. 
 En un proyecto cuyo `package.json` solo lista `react` y `typescript`, `cuilo detect` ahora muestra:
 
 ```text
-{
-  "stack": {
-    "framework": [
-      "svelte"
-    ],
-    "language": [
-      "typescript"
-    ],
-    "runtime": [
-      "node"
-    ],
-    "package_manager": [
-      "npm"
-    ],
-    "import_style": [
-      "imports-extensionless"
-    ]
-  },
-  "env": []
-}
+framework        svelte
+language         typescript
+runtime          node
+package_manager  npm
+import_style     imports-extensionless
 ```
 
 Y el átomo sale como un componente de Svelte:

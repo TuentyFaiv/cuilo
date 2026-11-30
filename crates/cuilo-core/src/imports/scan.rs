@@ -32,11 +32,46 @@ enum Previous {
 	Dot,
 }
 
+/// A module that a statement or call names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Named {
+	/// The `import`, `export` or `require` keyword that names it.
+	pub keyword: Range<usize>,
+	/// The bytes between the quotes of its specifier.
+	pub specifier: Range<usize>,
+}
+
 /// The byte ranges between the quotes of every module specifier in `code`: of `import` and `export … from`
 /// statements, dynamic `import()` and, when `commonjs`, `require()` calls.
 pub(super) fn specifiers(code: &str, commonjs: bool) -> Vec<Range<usize>> {
+	modules(code, commonjs)
+		.into_iter()
+		.map(|named| named.specifier)
+		.collect()
+}
+
+/// Every module `code` names, as [`specifiers`] finds them, with the keyword that names each.
+pub(super) fn modules(code: &str, commonjs: bool) -> Vec<Named> {
+	scan(code, commonjs).modules
+}
+
+/// The words of `code` outside comments, strings, template text and regular expressions, other than those of the
+/// statements [`modules`] finds; a decorator's word is its name, without the `@`.
+pub(super) fn words(code: &str) -> Vec<Range<usize>> {
+	scan(code, false).words
+}
+
+/// What [`scan`] finds in code.
+struct Scanned {
+	modules: Vec<Named>,
+	words: Vec<Range<usize>>,
+}
+
+/// Lexes `code` once for [`modules`] and [`words`].
+fn scan(code: &str, commonjs: bool) -> Scanned {
 	let bytes = code.as_bytes();
 	let mut found = Vec::new();
+	let mut words = Vec::new();
 	let mut templates: Vec<bool> = Vec::new();
 	let mut previous = Previous::Operator;
 	let mut i = if code.starts_with("#!") { line_end(bytes, 0) } else { 0 };
@@ -89,10 +124,14 @@ pub(super) fn specifiers(code: &str, commonjs: bool) -> Vec<Range<usize>> {
 					.then(|| named_module(bytes, i..end, commonjs))
 					.flatten();
 				if let Some((specifier, next)) = named {
-					found.push(specifier);
+					found.push(Named {
+						keyword: i..end,
+						specifier,
+					});
 					previous = Previous::Value;
 					i = next;
 				} else {
+					words.push(if b == b'@' { i + 1..end } else { i..end });
 					previous = if BEFORE_EXPRESSION.contains(&&bytes[i..end]) {
 						Previous::Operator
 					} else {
@@ -111,7 +150,7 @@ pub(super) fn specifiers(code: &str, commonjs: bool) -> Vec<Range<usize>> {
 			}
 		}
 	}
-	found
+	Scanned { modules: found, words }
 }
 
 /// Template text from `i` on; a `${` that ends it is pushed on `templates`. Returns where code goes on and

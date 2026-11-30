@@ -161,6 +161,14 @@ cuilo upgrade
 
 Una copia instalada con el script de instalación se reemplaza por la versión firmada más reciente. cuilo solo reemplaza el binario cuando el `SHA256SUMS` de la versión trae una firma válida de la llave de publicación integrada en cuilo, y el binario coincide con su checksum firmado. Nunca pasa a una versión anterior. Un cuilo estable solo pasa a versiones estables, y rechaza una versión preliminar que se ofrezca como la estable más reciente. Un cuilo preliminar sigue el canal de versiones preliminares.
 
+La versión más reciente sale de un archivo en `dl.cuilo.dev`: `latest` para las versiones estables, `latest-pre` con las preliminares. Ese archivo no está firmado, así que cuilo primero lo compara con las versiones publicadas en GitHub. `latest` debe nombrar la versión que GitHub marca como la más reciente, y `latest-pre`, la versión más alta entre las 10 más recientes de GitHub que no son borradores. Cuando no coinciden sobre una versión más nueva, cuilo se queda donde está y nombra ambas:
+
+```text
+cuilo stays at 2.0.0: dl.cuilo.dev/latest names 2.1.0, but GitHub's newest stable release is 2.0.5
+```
+
+Cuando no se puede llegar a GitHub, o lo rechaza porque se agotó su límite de 60 solicitudes por hora sin token, `cuilo upgrade` se detiene con un error. Inténtalo más tarde, o nombra la versión con `--version`.
+
 Para una copia que un gestor de paquetes instaló de forma global, `cuilo upgrade` corre ese gestor de paquetes, y primero imprime el comando. Los distingue por la carpeta donde está el binario:
 
 | Instalado con | `cuilo upgrade` corre                                                                                                                       |
@@ -172,7 +180,9 @@ Para una copia que un gestor de paquetes instaló de forma global, `cuilo upgrad
 | Homebrew      | `brew upgrade tuentyfaiv/tap/cuilo`                                                                                                         |
 | Cargo         | `cargo binstall cuilo --version <versión> --disable-strategies quick-install,compile --no-confirm` cuando `cargo-binstall` está instalado; si no, `cargo install cuilo --locked --version <versión>` |
 
-El gestor de paquetes corre en tu carpeta de caché de cuilo, o en tu carpeta personal si no hay carpeta de caché, nunca en la carpeta desde la que corres `cuilo upgrade`. La configuración propia de un proyecto, como `.yarnrc`, `.cargo/config.toml` o `rust-toolchain.toml`, no puede cambiar lo que hace.
+Antes de correr uno, cuilo le pregunta a ese gestor de paquetes dónde instala: `npm root -g`, `pnpm root -g`, `bun pm bin -g` (Bun guarda sus paquetes en la carpeta `install/global` junto a esa), `yarn global dir` o `brew --cellar`. Para cargo, usa `CARGO_INSTALL_ROOT`, si no `CARGO_HOME`, si no `~/.cargo`. Cuando esa carpeta no contiene el binario, la copia solo parece global, como la copia de un proyecto en una carpeta llamada `yarn/global`. Entonces `cuilo upgrade` lo dice en stderr e imprime el comando en vez de correrlo: el comando del proyecto para una copia en `node_modules`, y si no, el del propio gestor de paquetes. La pregunta solo se hace cuando se instalaría una versión más reciente, y se detiene después de 30 segundos.
+
+El gestor de paquetes corre en tu carpeta de caché de cuilo, o en tu carpeta personal si no hay carpeta de caché, nunca en la carpeta desde la que corres `cuilo upgrade`, y estas preguntas también. La configuración propia de un proyecto, como `.yarnrc`, `.cargo/config.toml` o `rust-toolchain.toml`, no puede cambiar lo que hace.
 
 Si el gestor de paquetes falla, `cuilo upgrade` también falla y dice qué comando fue. Una copia que no instaló ninguno de ellos, como una que copiaste a mano, no puede actualizarse sola: vuelve a instalarla con el script de instalación.
 
@@ -205,7 +215,7 @@ cuilo distingue estas copias por la carpeta donde está el binario. Un `node_mod
 
 ### Actualizaciones automáticas
 
-Cuando usas cuilo en una terminal, busca una versión nueva como máximo una vez al día. La búsqueda corre en segundo plano, así que ningún comando la espera ni falla por ella. Lo que pasa después depende de `updates` en tu [configuración de usuario](/es-mx/reference/user-config/#updates), `config.toml` en tu carpeta de configuración de cuilo:
+Cuando usas cuilo en una terminal, busca una versión nueva como máximo una vez al día, o una hora después de una búsqueda que retuvo una actualización. La búsqueda corre en segundo plano, así que ningún comando la espera ni falla por ella. Lo que pasa después depende de `updates` en tu [configuración de usuario](/es-mx/reference/user-config/#updates), `config.toml` en tu carpeta de configuración de cuilo:
 
 | `updates`            | Qué hace cuilo                                                                                                                                                                                                                                                                      |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -220,6 +230,8 @@ updates = "notify"
 La copia de un proyecto recibe un aviso que nombra el comando del proyecto, y la copia de un ejecutor de un solo uso nunca busca. Consulta [copias que cuilo no actualiza](#copias-que-cuilo-no-actualiza).
 
 `CUILO_UPDATES` tiene prioridad sobre la configuración, por ejemplo `CUILO_UPDATES=off cuilo status`. Acepta `auto`, `notify` u `off` en mayúsculas o minúsculas, y un valor vacío cuenta como no definido. cuilo ignora cualquier otro valor, así que se aplica la configuración, y lo advierte como máximo una vez al día: ``CUILO_UPDATES=yes is not `auto`, `notify` or `off`; using the config's `auto`.``
+
+La búsqueda lee el archivo del canal y una página de las versiones de GitHub, como hace [`cuilo upgrade`](#actualiza-cuilo), así que queda muy por debajo del límite de GitHub. Cuando no coinciden sobre una versión más nueva, o no se le puede preguntar a GitHub, no se instala nada, y cuilo dice por qué como máximo una vez al día, por ejemplo `cuilo stays at 2.0.0: dl.cuilo.dev/latest names 2.1.0, but GitHub's newest stable release is 2.0.5.` La búsqueda lo intenta de nuevo una hora después. Una versión nueva llega a GitHub antes de que el archivo del canal la nombre, así que, mientras GitHub solo tenga una versión más nueva que la del archivo del canal, cuilo no dice nada hasta que eso dure un día. Cuando una búsqueda no puede confirmar una versión, cuilo deja de anunciar la que encontró una búsqueda anterior.
 
 cuilo imprime estas líneas en stderr, después de la salida del propio comando. Nunca busca ni las imprime con `--json`, cuando stderr no es una terminal, cuando `CI` está definida, ni en `cuilo mcp`, `cuilo completions` y `cuilo upgrade`. Una búsqueda o actualización que falla queda anotada en `update.json` en tu carpeta de caché, y se intenta de nuevo al día siguiente. Mientras tanto, una copia que no pudo actualizarse sola imprime el aviso, para que corras `cuilo upgrade` y veas por qué. Consulta [Variables de entorno](/es-mx/reference/environment/).
 

@@ -1,0 +1,308 @@
+---
+title: Publica un pack
+description: Empieza un pack con una pieza de ejemplo, crea una llave de firma, construye un tarball reproducible y publícalo como versión de GitHub, a mano o desde CI, con el origen y la llave que necesitan los usuarios.
+---
+
+import { FileTree, Steps } from "@astrojs/starlight/components";
+
+Cuatro comandos llevan un pack de una carpeta en tu máquina a una versión publicada que otros cargan y verifican: `cuilo pack new` lo empieza, `cuilo pack keygen` crea la llave con la que lo firmas, `cuilo pack build` lo revisa y escribe el tarball, y `cuilo pack publish` lo publica en GitHub. Esta página sigue a un pack llamado `acme-ui` por los cuatro y luego deja los dos últimos a un workflow de GitHub Actions que [publica desde CI](#publica-desde-ci) cada tag de versión que subes. Para escribir las piezas, consulta [Escribe un pack](/es-mx/packs/write-a-pack/).
+
+## Empieza un pack
+
+```sh
+cuilo pack new acme-ui
+```
+
+En una terminal, cuilo pregunta una descripción de una línea, la licencia y para qué es el pack (`ui`, `backend`, `mobile` o `desktop`). Sin terminal, o con `--no-input`, pasa la licencia y al menos un tipo como opciones; la descripción es opcional:
+
+```sh
+cuilo pack new acme-ui --license MIT --kind ui --description "Cards for Acme apps." --no-input
+```
+
+Escribe una carpeta nueva, `acme-ui` dentro de la actual a menos que pases `--dir`:
+
+<FileTree>
+- acme-ui/
+  - .github/workflows/release.yml [publica desde CI](#publica-desde-ci)
+  - .gitignore ignora `dist/`
+  - README.md
+  - pack.toml
+  - pieces/
+    - card/
+      - piece.toml
+      - files/svelte/example-card/
+        - example-card.svelte
+        - example-card.test.ts solo con la entrada `tests`
+        - index.ts
+</FileTree>
+
+`pack.toml` empieza con una línea `#:schema` de esta versión de cuilo, para que los editores lo revisen, y tiene una tabla `[requires]` vacía para los [packs en los que se basa](/es-mx/packs/write-a-pack/#packs-que-se-basan-en-otros-packs). La pieza de ejemplo, `card`, tiene una variante para Svelte con TypeScript y un archivo de pruebas que agrega su entrada `tests`. Pruébala en un proyecto de Svelte junto a la carpeta del pack:
+
+```sh
+cuilo add acme-ui/card ProfileCard --from ../acme-ui
+```
+
+cuilo rechaza una carpeta que ya tiene archivos y los nombres de los packs oficiales, `ui` y `backend`.
+
+Cuando la carpeta nueva está dentro de un repositorio git, como una colección con packs en `packs/`, GitHub solo ejecuta los workflows de la raíz de ese repositorio, así que cuilo no escribe ninguno y te dice que lo agregues con [`cuilo pack ci`](#agrega-el-workflow).
+
+## Crea una llave de firma
+
+```sh
+cuilo pack keygen
+```
+
+Esto crea un par de llaves de [minisign](https://jedisct1.github.io/minisign/). Escribes una contraseña dos veces, que nunca se muestra, y la llave secreta se guarda cifrada con ella. Sin terminal, cuilo lee la contraseña de la variable de entorno `CUILO_KEY_PASSWORD`. No hay opción para pasarla, así que una contraseña nunca queda en el historial de tu shell ni en la lista de procesos.
+
+Las llaves van a la carpeta `keys` de tu [carpeta de configuración de cuilo](/es-mx/reference/environment/), por ejemplo `~/.config/cuilo/keys/pack.key` y `pack.pub`. `--name` cambia los nombres de los archivos y `--dir` la carpeta. En macOS y Linux, solo tú puedes abrir la llave secreta (modo `0600`) y la carpeta que cuilo crea para ella (`0700`).
+
+cuilo nunca reemplaza un archivo de llave que ya existe, y rechaza una carpeta dentro de un proyecto o un repositorio, donde una llave podría terminar en un commit: una carpeta con `.git`, `cuilo.json`, `cuilo.toml`, `cuilo.lock`, `pack.toml`, `package.json`, `deno.json`, `Cargo.toml`, `go.mod`, `pyproject.toml`, `Package.swift`, `pubspec.yaml` o `settings.gradle.kts`, o debajo de una.
+
+Imprime la llave pública, por ejemplo `RWR+JpQWOsDdh5jvVZ1TNX7cY4B1DD82g6Nzhk1Jlfw8/hXu6g40gZce`. Publícala donde los usuarios puedan comprobarla, como el README de tu pack y tu sitio web, para que confíen en ella desde su configuración de usuario:
+
+```toml
+[signing.keys]
+acme = "RWR+JpQWOsDdh5jvVZ1TNX7cY4B1DD82g6Nzhk1Jlfw8/hXu6g40gZce"
+```
+
+:::caution
+Respalda la llave secreta y su contraseña. `cuilo.lock` registra la llave que firmó cada pack, así que los proyectos rechazan una versión posterior firmada con otra llave. Si la llave se filtra, los usuarios pueden [revocarla](/es-mx/packs/signing/#revoca-una-llave).
+:::
+
+Los archivos son llaves normales de minisign, así que `minisign -S -s ~/.config/cuilo/keys/pack.key` también funciona con ellas.
+
+## Construye
+
+```sh
+cuilo pack build
+```
+
+Córrelo en la carpeta del pack, o pasa la carpeta como argumento. Primero, cuilo revisa el pack:
+
+- `pack.toml` y cada `piece.toml` cargan como lo harían desde cualquier origen, incluida la sintaxis de `[requires]`.
+- `license` es una expresión de licencia SPDX válida, como `MIT` o `Apache-2.0 OR MIT`: identificadores escritos como los escribe la [lista de licencias SPDX](https://spdx.org/licenses/), ninguno obsoleto, o nombres `LicenseRef-…`. El error nombra el término que no puede leer y, para una forma antigua, dice cómo la escribe SPDX ahora, como `GPL-2.0-only` para el obsoleto `GPL-2.0`. `cuilo pack new` revisa `--license` de la misma forma.
+- Una línea `#:schema` nombra el esquema de su archivo, `pack.schema.json` o `piece.schema.json`.
+- Cada pieza se genera en cada variante con entradas de ejemplo: el `example` de cada entrada, si no su valor por defecto, si no su primera opción o el número más chico permitido, con cada entrada booleana encendida y luego apagada, y los datos de `when` de la variante como stack del proyecto. Cada archivo que una pieza crea o parcha, incluidos los pasos de conexión, tiene que estar en `permissions.write`.
+
+Lista todos los problemas que encuentra, no solo el primero:
+
+```text
+error: `acme-ui` cannot be built:
+  - `pack.toml` has no `license`; add an SPDX license expression, such as `license = "MIT"`
+  - piece `card` in variant `svelte` fails with example inputs: it writes `src/lib/components/example-card/example-card.svelte`, which `permissions.write` in `pack.toml` does not allow
+```
+
+Luego escribe en `dist`, dentro de la carpeta del pack, o en la carpeta que nombre `--out`:
+
+| Archivo                        | Qué contiene                                                              |
+| ------------------------------ | ------------------------------------------------------------------------- |
+| `acme-ui-0.1.0.tar.gz`         | El pack, dentro de una carpeta `acme-ui-0.1.0/`                           |
+| `acme-ui-0.1.0.tar.gz.sha256`  | El SHA-256 del tarball, en el formato que lee `sha256sum --check`         |
+| `acme-ui-0.1.0.tar.gz.minisig` | Con `--sign`, la firma que cuilo revisa cuando carga el tarball           |
+
+El tarball contiene todos los archivos de la carpeta excepto los archivos y carpetas de su raíz cuyo nombre empieza con `.`, como `.github/` y `.gitignore`, la carpeta `dist` y la carpeta de salida, y `pack.minisig`.
+
+### Builds reproducibles
+
+Los mismos archivos siempre dan el mismo tarball, byte por byte: las entradas van ordenadas por ruta, cada entrada es un archivo normal con modo `0644`, dueño y grupo `0` sin nombres y fecha de modificación `0`, y el flujo gzip no tiene fecha ni nombre de archivo. Cualquiera puede volver a construir tu tag y comparar el SHA-256 con el que publicaste. La firma es un archivo aparte, así que firmar no cambia el tarball.
+
+### Firma
+
+```sh
+cuilo pack build --sign pack
+```
+
+`--sign` recibe el nombre de una llave que creó `cuilo pack keygen`, o la ruta de cualquier llave secreta de minisign. cuilo pide su contraseña en una terminal, o lee `CUILO_KEY_PASSWORD`. La firma cubre la línea `cuilo pack <name> <version> <digest>`, la misma que cubre un [`pack.minisig`](/es-mx/packs/signing/), y la lleva como comentario de confianza, así que `minisign -V` muestra qué pack y qué digest firma. Antes de escribirla, cuilo la revisa con el mismo código que revisa los packs cuando cargan. Un build sin `--sign` quita el `.minisig` que dejó un build anterior, porque ya no coincidiría.
+
+```text
+Built acme-ui 0.1.0
+  tarball    dist/acme-ui-0.1.0.tar.gz
+  sha256     d049e729a32504346cf9098130c0a53e8386bab2193fd3c25a765dedc6a44f60  (dist/acme-ui-0.1.0.tar.gz.sha256)
+  digest     sha256:e3fd9e70b7475cc951ce9406bee9fa78371ba802643d27aebf21558387e0bc92  (what cuilo.lock pins)
+  signature  dist/acme-ui-0.1.0.tar.gz.minisig  (key 87DDC03A1694267E)
+```
+
+Cuando la carpeta del pack está en un repositorio git con un `origin` de GitHub, la salida termina con el origen con el que los usuarios cargarán el pack cuando lo publiques.
+
+### Prueba el tarball
+
+Un tarball en tu máquina también es un origen, y cuilo lee la firma que está junto a él:
+
+```sh
+cuilo pack add ../acme-ui/dist/acme-ui-0.1.0.tar.gz
+```
+
+```text
+Loaded acme-ui 0.1.0 from path:../acme-ui/dist/acme-ui-0.1.0.tar.gz (signed by key 87DDC03A1694267E)
+```
+
+## Publica
+
+```sh
+cuilo pack publish
+```
+
+Esto crea una versión de GitHub en el propio repositorio del pack, el remoto `origin` del repositorio git donde está la carpeta del pack, con la CLI de GitHub, [`gh`](https://cli.github.com), con tu sesión iniciada. Sube el tarball, su `.sha256` y su `.minisig`. Solo se publican builds firmados, para que los usuarios siempre puedan comprobar quién publicó una versión: primero arma con `cuilo pack build --sign <key>`. `cuilo pack build` sin `--sign` sigue funcionando, para probar un pack o hospedarlo tú.
+
+<Steps>
+
+1. Haz commit del pack y sube el commit. cuilo no publica cuando:
+
+   - la carpeta del pack tiene cambios sin commit, o archivos ignorados que entrarían en el tarball;
+   - `dist` no tiene un tarball de la versión de `pack.toml`, o el tarball, su `.sha256` o su `.minisig` ya no coinciden con la carpeta; vuelve a construir;
+   - el build no tiene `.minisig`, o su firma no se verifica con su llave pública. cuilo busca esa llave en su carpeta de llaves por el id de llave de la firma, o toma la que nombra `--key`: un archivo `.pub`, el nombre de una llave que hizo `cuilo pack keygen` o la llave misma;
+   - el tag ya existe, en el repositorio o en GitHub, salvo que pases [`--tag`](#publica-un-tag-que-ya-existe);
+   - `gh` no tiene sesión iniciada en `github.com`, o el commit todavía no está en GitHub.
+
+2. Lee lo que va a hacer. Muestra el repositorio, el tag nuevo y su commit, los archivos, el comando exacto de `gh` y las notas de la versión, y luego pregunta `Publish this release?`. `--yes` publica sin preguntar; sin terminal, `--yes` es obligatorio.
+
+3. Comparte el origen y tu llave pública. La salida termina con la línea que necesitan los usuarios:
+
+   ```text
+   Users load it with:
+     cuilo pack add https://github.com/acme/acme-ui/releases/download/v0.1.0/acme-ui-0.1.0.tar.gz
+   ```
+
+</Steps>
+
+El tag es `v<version>`, por ejemplo `v0.1.0`, para un pack en la raíz de su repositorio. Para un pack de una colección en `packs/<carpeta>/` es `<carpeta>/v<version>`, los tags que lee un [espacio de nombres con `@*`](/es-mx/packs/sources/#espacio-de-nombres) para ese pack, y para un pack en cualquier otra carpeta, `<name>/v<version>`. Una versión preliminar, como `1.0.0-beta.1`, se vuelve una versión preliminar de GitHub.
+
+`gh` y `git` corren desde una carpeta neutral, tu caché de cuilo, sin shell, así que la configuración de la carpeta donde corres cuilo no puede dirigirlos. Estos son los comandos de `gh`, en orden:
+
+```sh
+gh auth status --hostname github.com
+gh api repos/acme/acme-ui/git/matching-refs/tags/v0.1.0
+gh api repos/acme/acme-ui/commits/<commit> --jq .sha
+gh release create v0.1.0 <tarball> <tarball>.sha256 <tarball>.minisig --repo acme/acme-ui --target <commit> --title "acme-ui 0.1.0" --notes-file -
+```
+
+### Publica un tag que ya existe
+
+`--tag` publica la versión de un tag que ya subiste, como lo hace el [workflow de publicación](#publica-desde-ci):
+
+```sh
+cuilo pack publish --tag v0.1.0
+```
+
+El tag tiene que ser el de la versión de `pack.toml` y apuntar al commit en el que estás, en GitHub y en tu repositorio cuando lo tiene, y todavía no debe tener una versión publicada. cuilo sigue un tag anotado hasta su commit y revisa si ya hay una versión antes de preguntar:
+
+```sh
+gh api repos/acme/acme-ui/git/tags/<objeto del tag> --jq .object
+gh release view v0.1.0 --repo acme/acme-ui --json url --jq .url
+```
+
+Después, `gh release create` recibe `--verify-tag` en lugar de `--target`, así que nunca crea un tag. Cuando el tag ya tiene una versión, cuilo no publica, salvo que también pases `--list`: entonces solo abre el pull request del listado que se describe abajo.
+
+### El directorio de la comunidad
+
+`cuilo pack publish --list` también lista el pack en el [directorio de la comunidad](/es-mx/packs/directory/). Antes de preguntar, muestra el archivo del listado y la rama de tu fork desde la que abre el pull request; una vez publicada la versión, hace un fork de [`TuentyFaiv/cuilo-directory`](https://github.com/TuentyFaiv/cuilo-directory) si todavía no tienes uno, hace commit del listado en una rama nueva del fork y abre el pull request:
+
+```sh
+gh api user --jq .login
+gh api -H "Accept: application/vnd.github.raw+json" repos/TuentyFaiv/cuilo-directory/contents/listings/acme/acme-ui.toml?ref=main
+gh api --method POST repos/TuentyFaiv/cuilo-directory/forks --jq .full_name
+gh api repos/TuentyFaiv/cuilo-directory/git/ref/heads/main --jq .object.sha
+gh api --method POST repos/<tú>/cuilo-directory/git/refs -f ref=refs/heads/list-acme-ui-0.1.0 -f sha=<commit>
+gh api --method PUT repos/<tú>/cuilo-directory/contents/listings/acme/acme-ui.toml --input - --jq .commit.sha
+gh pr create --repo TuentyFaiv/cuilo-directory --base main --head <tú>:list-acme-ui-0.1.0 --title "List acme/acme-ui 0.1.0" --body-file -
+```
+
+Un listado nuevo necesita una `description` en `pack.toml`. Cuando el directorio ya lista tu repositorio, una versión nueva no necesita pull request, y cuilo lo dice. Si la versión se publica pero el pull request no se puede abrir, cuilo dice cómo listar el pack a mano.
+
+Cuando el [workflow de publicación](#publica-desde-ci) publicó la versión, lístala desde tu máquina, con un build firmado del mismo tag en `dist`:
+
+```sh
+git checkout v0.1.0
+cuilo pack build --sign pack
+cuilo pack publish --tag v0.1.0 --list
+```
+
+cuilo revisa el build y su firma como para publicar, ve que el tag ya tiene una versión y solo abre el pull request.
+
+## Publica desde CI
+
+`cuilo pack new` agrega `.github/workflows/release.yml`, un workflow de GitHub Actions que construye, firma, atestigua y publica el pack cuando subes su tag de versión. Una vez configurados los [secretos](#crea-los-secretos) y la [llave pública](#fija-tu-llave-pública), publicar una versión toma dos comandos:
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+### Agrega el workflow
+
+```sh
+cuilo pack ci
+```
+
+`cuilo pack ci` agrega el workflow a un pack que ya tienes, o lo actualiza. Ejecútalo en la carpeta del pack, o pasa la carpeta. Muestra el archivo completo y pregunta antes de escribirlo; sin terminal, pasa `--yes`. No reemplaza un archivo de workflow que ya existe salvo que pases `--force`, y no cambia nada cuando el archivo ya es el que escribiría. También rechaza un `.github` o un `.github/workflows` que sea un enlace simbólico, para que un enlace guardado en el repositorio no pueda mandar el archivo a otro lado.
+
+El archivo va donde GitHub lee los workflows, en la raíz del repositorio git del pack: `.github/workflows/release.yml` para un pack en la raíz. Un pack en una carpeta tiene su propio archivo y se ejecuta con sus propios [tags](#publica): `release-ui.yml` y los tags `ui/v*` para `packs/ui`, o `release-<name>.yml` y `<name>/v*` en otra carpeta. Los nombres de la carpeta solo pueden tener letras, dígitos, `.`, `_` y `-`.
+
+### Crea los secretos
+
+El workflow firma con tu llave, así que necesita dos secretos:
+
+| Secreto              | Valor                                                                                |
+| -------------------- | ------------------------------------------------------------------------------------ |
+| `CUILO_PACK_KEY`     | El archivo completo de la llave secreta, por ejemplo `~/.config/cuilo/keys/pack.key` |
+| `CUILO_KEY_PASSWORD` | La contraseña de esa llave                                                           |
+
+El job que los lee corre en el entorno `release`. En **Settings → Environments** del repositorio, crea `release`, limita sus ramas y tags de despliegue a tus tags de versión, como `v*`, y agrega ahí los dos secretos, para que ningún workflow de otra rama pueda leer la llave. Con una persona revisora obligatoria, cada versión espera tu aprobación. Los secretos del repositorio también funcionan, pero cualquier workflow del repositorio puede leerlos.
+
+Con la CLI de GitHub:
+
+```sh
+gh api --method PUT repos/acme/acme-ui/environments/release
+gh secret set CUILO_PACK_KEY --env release < ~/.config/cuilo/keys/pack.key
+gh secret set CUILO_KEY_PASSWORD --env release
+```
+
+El último comando pide la contraseña sin mostrarla.
+
+### Fija tu llave pública
+
+Pon en la variable del repositorio `CUILO_PUBLIC_KEY` la llave pública que imprimió `cuilo pack keygen`:
+
+```sh
+gh variable set CUILO_PUBLIC_KEY --body "RWR+JpQWOsDdh5jvVZ1TNX7cY4B1DD82g6Nzhk1Jlfw8/hXu6g40gZce"
+```
+
+Con ella, el workflow se detiene antes de atestiguar o publicar nada si el build no está firmado exactamente con esa llave, y `cuilo pack publish` revisa la firma contra ella. Sin ella, la firma se revisa contra la llave con la que se firmó el build, lo que solo muestra que el build coincide consigo mismo, y cada ejecución muestra un aviso que recomienda la variable. Una llave pública no es secreta, así que la guarda una variable.
+
+### Qué hace
+
+El workflow no tiene permisos propios (`permissions: {}`), y cada uno de sus tres jobs recibe solo lo que necesita:
+
+1. **Construye y firma**, con `contents: read`, en el entorno `release`. Hace checkout del commit del tag sin conservar el token, instala cuilo, escribe `CUILO_PACK_KEY` en un archivo temporal que solo puede leer el usuario del runner (`mktemp`, modo `0600`), ejecuta `cuilo pack build --sign` con él, leyendo la contraseña de `CUILO_KEY_PASSWORD`, y borra el archivo. Se detiene cuando el tag no es el de la versión de `pack.toml`, o cuando `CUILO_PUBLIC_KEY` está configurada y el build está firmado con otra llave. Solo el tarball que reporta el build, su `.sha256` y su `.minisig` pasan a los siguientes jobs como artefacto del workflow; los demás archivos de `dist` nunca.
+2. **Atestigua el tarball**, con `id-token: write` y `attestations: write`. [`actions/attest-build-provenance`](https://github.com/actions/attest-build-provenance) registra que este workflow construyó `acme-ui-0.1.0.tar.gz`, el tarball del primer job y ningún otro archivo, desde este repositorio, en este tag, y cualquiera puede comprobarlo:
+
+   ```sh
+   gh attestation verify acme-ui-0.1.0.tar.gz --repo acme/acme-ui
+   ```
+
+   Las atestaciones necesitan un repositorio público, o GitHub Enterprise Cloud para uno privado.
+3. **Publica la versión de GitHub**, con `contents: write`. Ejecuta `cuilo pack publish --yes --tag <el tag>` con el `GITHUB_TOKEN` del workflow, que revisa el build contra la carpeta y su firma contra `CUILO_PUBLIC_KEY`, o contra la llave del primer job si no está configurada, como en tu máquina, y [publica el tag](#publica-un-tag-que-ya-existe).
+
+Cada acción está fijada a un SHA de commit completo, y los pasos `run:` leen los valores de la ejecución solo de variables de entorno. El workflow corre solo con tags de versión, nunca con pull requests. No usa `--list`, que abre un pull request desde tu cuenta de GitHub; lista el pack [desde tu máquina](#el-directorio-de-la-comunidad) cuando salga la primera versión.
+
+### El cuilo que instala
+
+El workflow fija la versión de cuilo que lo escribió y el SHA-256 de su script de instalación, así que una versión siempre se construye con ese cuilo:
+
+1. Descarga `https://dl.cuilo.dev/v<version>/install.sh` y se detiene si su SHA-256 no es el fijado. El workflow de publicación de cuilo sube ese archivo una sola vez, desde `install/install.sh` en el tag `v<version>` de [TuentyFaiv/cuilo](https://github.com/TuentyFaiv/cuilo), lo firma y nunca lo reemplaza. Cada binario de cuilo se construye desde ese tag y lleva el SHA-256 del mismo archivo, así que lo fijado siempre coincide con el script hospedado.
+2. Ejecuta el script con `CUILO_REQUIRE_SIGNATURE=1` y minisign instalado, así que el binario tiene que coincidir con `SHA256SUMS` y llevar la firma de la llave de publicación de cuilo.
+
+### Actualízalo
+
+Después de actualizar cuilo, actualiza el workflow a la nueva versión y su script de instalación:
+
+```sh
+cuilo upgrade
+cuilo pack ci --force
+```
+
+Haz commit del archivo nuevo antes de subir el siguiente tag.
+
+:::note
+Está planeada la firma sin llaves con Sigstore, que permitiría que un workflow firme sin una llave que guardes tú. Por ahora, los packs se firman con llaves de minisign.
+:::
