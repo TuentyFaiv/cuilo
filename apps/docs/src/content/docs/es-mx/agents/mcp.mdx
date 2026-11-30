@@ -44,6 +44,12 @@ Muchos clientes describen un servidor stdio con un objeto como este. La document
 </TabItem>
 </Tabs>
 
+Para que un agente planee pero nunca aplique, agrega `--read-only`; consulta [Modo de solo lectura](#modo-de-solo-lectura).
+
+### El entorno del servidor
+
+`cuilo mcp` lee sus [variables de entorno](/es-mx/reference/environment/), como `CUILO_CONFIG_DIR` y `CUILO_REVOCATIONS_URL`, del entorno en el que el cliente lo inicia, nunca de los archivos del proyecto que lee. La configuración MCP del cliente define ese entorno, por ejemplo con un bloque `env`, y un proyecto puede traer una configuración así, como hace `.mcp.json` en Claude Code y `.cursor/mcp.json` en Cursor. Esa configuración también elige el comando y el `PATH`, así que puede ejecutar cualquier programa como tú: deja que tu cliente inicie solo servidores MCP en los que confíes.
+
 ### Qué ofrece el servidor
 
 - Las versiones del protocolo `2025-11-25`, `2025-06-18`, `2025-03-26` y `2024-11-05`. Cuando un cliente pide otra versión, el servidor responde con `2025-11-25`.
@@ -60,13 +66,15 @@ Los planes pendientes viven en la memoria del servidor. Los ids de plan empiezan
 
 `list_packs` muestra los packs oficiales más los que cargó esta sesión, por ejemplo con `add_pack`. Un pack de cualquier otro origen necesita `add_pack` otra vez en cada sesión nueva. Cuando el lockfile fija ese origen, `add_pack` carga los archivos fijados.
 
+`add_pack` también carga los packs que nombra el [`[requires]`](/es-mx/packs/write-a-pack/#packs-que-se-basan-en-otros-packs) del pack, como `cuilo pack add`. Su resultado es el `name`, `version`, `source`, `digest`, `signer`, `description`, `permissions` y `pieces` del pack, más `resolved`: una entrada por requisito, del pack y de los packs que requiere, con `by` (el pack que lo requiere), `source` (el requisito, como `@acme/base`), `range` (como `^1.2`) y `pack` (el pack al que se resolvió, en la misma forma). `signer` es la clave pública que verificó el pack, o `null`. Un requisito que no se resuelve, como un rango que ninguna versión cumple, hace fallar la llamada con el mismo error que `cuilo pack add`.
+
 ## Cómo debe trabajar un agente
 
 <Steps>
 
 1. **Encuentra una pieza.** `detect_project` muestra el stack. `list_packs` muestra packs y piezas. `add_pack` carga un pack desde un origen. `describe_piece` muestra las entradas, variantes, archivos, parches y pasos de una pieza.
 
-2. **Planéala.** Llama a `plan_add`, o a `plan_adopt`, `plan_update` o `plan_capture`. El resultado trae un id de plan y un reporte: un `summary`, los `changes` (cada uno con `path` y `action`, más `risk` y `diff` cuando aplican), las `instances`, las `dependencies`, y las `notes` y los `next_steps` que haya. Todavía no se escribe nada.
+2. **Planéala.** Llama a `plan_add`, o a `plan_adopt`, `plan_update`, `plan_capture` o `plan_remove`. El resultado trae un id de plan y un reporte: un `summary`, los `changes` (cada uno con `path` y `action`, más `risk` y `diff` cuando aplican), las `instances`, las `dependencies`, y las `notes`, los `next_steps` y las `violations` de la [política del equipo](/es-mx/guides/team-policies/) que haya. El reporte de un borrado también lista los ids de las instancias en `removed` y lo que deja en `kept`. Todavía no se escribe nada.
 
 3. **Muéstrale el plan al usuario.** Muestra cada cambio, cada razón de `risk` y cada nota. `plan_hunks` devuelve las líneas de cada cambio. Para conservar solo una parte del plan, llama a `select_hunks` con `all`, `none` o una lista de índices de fragmentos por ruta, por ejemplo `{"plan": 1, "keep": {"src/a.ts": [0, 2], "src/b.ts": "none"}}`. Las rutas que no incluyas conservan su cambio completo. `discard_plan` descarta el plan.
 
@@ -80,22 +88,23 @@ Los planes pendientes viven en la memoria del servidor. Los ids de plan empiezan
 
 ## Herramientas
 
-Las anotaciones de cada herramienta le dicen al cliente qué hace: `readOnlyHint` es true solo en las herramientas de solo lectura, y `destructiveHint` es true en las demás. `idempotentHint` es false en todas. `openWorldHint` es true en `add_pack` y `plan_update`, las dos herramientas que pueden descargar packs.
+Las anotaciones de cada herramienta le dicen al cliente qué hace: `readOnlyHint` es true solo en las herramientas de solo lectura, y `destructiveHint` es true en las demás. `idempotentHint` es false en todas. `openWorldHint` es true en `add_pack` y `plan_update`, las dos herramientas que pueden descargar packs, salvo en un [servidor de solo lectura](#modo-de-solo-lectura), donde no descargan nada.
 
 ### Solo lectura
 
-Estas no cambian nada en el proyecto. `add_pack` y `plan_update` pueden descargar un pack a tu caché de cuilo.
+Estas no cambian nada en el proyecto. `add_pack` y `plan_update` pueden descargar un pack a tu caché de cuilo. Un [servidor de solo lectura](#modo-de-solo-lectura) ofrece solo estas herramientas.
 
 | Herramienta | Argumentos | Qué hace |
 | --- | --- | --- |
 | `detect_project` | ninguno | Detecta el stack del proyecto: lenguaje, framework, estilos, gestor de paquetes y más. |
 | `list_packs` | ninguno | Lista los packs cargados y sus piezas. |
-| `add_pack` | `source` | Carga un pack desde un origen: `./folder`, `gh:owner/repo@tag`, un `.tar.gz` por HTTPS, `git:` por SSH, elementos de `registry:` o `@namespace/pack`. |
+| `add_pack` | `source`; opcional `tier` (`reviewed`, `signed`) | Carga un pack desde un origen: `namespace/pack` del [directorio de la comunidad](/es-mx/packs/directory/), `./folder`, `gh:owner/repo@tag`, un `.tar.gz` por HTTPS, `git:` por SSH, elementos de `registry:` o `@namespace/pack`. Los packs que requiere se cargan con él, y `resolved` lista a qué se resolvió cada requisito. Un pack del directorio se carga solo si está Revisado, salvo que `tier` sea `signed`; el `listing` del resultado tiene su id y su nivel. |
 | `describe_piece` | `pack`, `piece` | Describe una pieza: sus entradas, variantes, archivos, parches y pasos. |
 | `plan_add` | `pack`, `piece`; opcionales `inputs`, `variant`, `target`, `force`, `wire` | Planea generar una pieza (y las piezas que requiere). Devuelve un id de plan y sus cambios, notas y siguientes pasos; no se escribe nada. `wire` aplica los pasos de conexión de la pieza, como montar sus rutas en el archivo de entrada de la app, como parches dentro del plan; por defecto toma `wire` de tu configuración de usuario. |
 | `plan_adopt` | `pack`, `piece`; opcionales `inputs`, `variant`, `target`, `force` | Planea tomar código existente como una pieza, para que las actualizaciones posteriores se fusionen con él. Los archivos existentes no cambian. |
 | `plan_update` | `pack`; opcionales `source`, `on_conflict` (`refuse`, `markers`, `ours`, `theirs`), `force`, `migrate` (por defecto `true`) | Planea actualizar todo lo generado desde un pack a su versión cargada más nueva, o a `source`, y fusiona las ediciones del usuario. |
 | `plan_capture` | `pack_dir`, `pack`, `piece`, `files`; opcionales `example`, `force` | Planea convertir archivos del proyecto en una pieza nueva de un pack local. |
+| `plan_remove` | `target`, opcional `name`; o `pack`; opcional `with_dependents` | Planea quitar una pieza generada: `target` es `pack/piece`, el nombre de una pieza o el id de una instancia de `status`, y `name` elige una instancia por su entrada `name`; `pack` quita todas las piezas de ese pack. Borra los archivos que el usuario no editó y saca las regiones que la pieza insertó; lo demás aparece en `kept`. Rechaza una pieza que otras requieren, salvo con `with_dependents`. Consulta [quita una pieza](/es-mx/guides/packs-and-pieces/#quita-una-pieza). |
 | `plan_hunks` | `plan` | Lista cada cambio de un plan pendiente como fragmentos que puedes conservar u omitir. |
 | `select_hunks` | `plan`, `keep` | Conserva solo algunos cambios de un plan pendiente: por ruta, `all`, `none` o una lista de índices de fragmentos. |
 | `install_commands` | `plan` | Los comandos del gestor de paquetes que agregan los paquetes que lista un plan pendiente, sin los que el proyecto ya tiene. No ejecuta nada; muéstraselos al usuario antes de ejecutar alguno. |
@@ -117,21 +126,109 @@ Estas no cambian nada en el proyecto. `add_pack` y `plan_update` pueden descarga
 | --- | --- | --- |
 | `verify_plan` | `plan` | Aplica un plan pendiente a una copia desechable del proyecto y ahí ejecuta las comprobaciones del propio proyecto (revisión de tipos, lint, pruebas); el proyecto no cambia. El código del pack se ejecuta como el usuario, así que muéstrale el plan y pregúntale primero. Necesita un proyecto en el que el usuario confíe. |
 
+[`cuilo pack propose`](/es-mx/guides/updates/#propón-tus-ediciones-al-pack), que convierte ediciones a archivos generados en un parche de las plantillas del pack, no tiene herramienta ni método RPC: con `--pr`, corre `gh` y usa la red. Córrelo en una terminal.
+
 ## Reglas de consentimiento
 
 Las instrucciones del servidor y las descripciones de las herramientas le dan al agente estas reglas. Los clientes que respetan las anotaciones también pueden preguntarte antes de usar cualquier herramienta que no sea de solo lectura.
 
 - **`apply_plan`**: el agente te muestra el plan primero.
+- **`plan_remove`**: el agente te muestra lo que el plan borra y lo que conserva, y pasa `with_dependents` solo si aceptas quitar también las piezas que la requieren.
 - **`verify_plan`**: las comprobaciones se ejecutan con los archivos del plan en su lugar, así que el código del pack, como un script de build o una prueba, se ejecuta como tú. El agente te muestra el plan y llama a `verify_plan` solo después de que aceptes.
 - **`install_commands`**: esta herramienta no ejecuta nada. El agente te muestra los comandos y los ejecuta solo si das tu consentimiento. Los paquetes que agrega un gestor de paquetes quedan fuera del historial de cuilo, así que `undo` no los quita.
 - **Conexión**: el agente no define `wire` a menos que se lo pidas, así que se aplica tu propio ajuste `wire`, y te transmite los siguientes pasos del plan después de aplicarlo.
 - **Confianza**: cuando un plan indica que algunos archivos no se formatearon porque el proyecto no es de confianza, el agente te avisa. Confiar en un proyecto deja que se ejecuten sus propias herramientas, así que solo tú deberías ejecutar `cuilo trust`. La [guía de formateadores y confianza](/es-mx/guides/formatters-and-trust/) explica qué permite la confianza.
+- **Niveles del directorio**: `add_pack` carga un pack del directorio de la comunidad solo cuando lo revisó el mantenedor del directorio. El agente pasa `tier: "signed"`, que también carga packs que solo pasaron las revisiones automáticas, solo cuando pides un pack así, después de decirte que nadie lo revisó. Una política del equipo con `packs.reviewed_only` los rechaza de todos modos.
+- **Política del equipo**: un plan cuyo reporte lista `violations` rompe la [política del equipo](/es-mx/guides/team-policies/) del proyecto, `cuilo.policy.toml`. `apply_plan` y `verify_plan` lo rechazan y nada pasa por encima de eso, así que el agente te muestra cada violación y nunca edita `cuilo.policy.toml` para saltarse una.
+- **Advertencias**: lo que cuilo advierte mientras responde, como una [lista de llaves de firma revocadas](/es-mx/packs/signing/#revoca-una-llave) que no pudo actualizar, llega con el resultado de la herramienta, o con su error, como `notes`, cada una con un `message`, en lugar de en stderr. El agente te las transmite.
 
 `undo` con `force` descarta las ediciones hechas después de la transacción. El servidor no pone ninguna regla para eso, así que pídele a tu agente que te consulte antes de pasar `force`.
 
 :::caution
-Las anotaciones y las instrucciones guían al agente y al cliente. No detienen a un agente que las ignora. Deja activadas las solicitudes de aprobación de tu cliente para las herramientas que no son de solo lectura.
+Las anotaciones y las instrucciones guían al agente y al cliente. No detienen a un agente que las ignora. Deja activadas las solicitudes de aprobación de tu cliente para las herramientas que no son de solo lectura, o conecta un [servidor de solo lectura](#modo-de-solo-lectura), que las rechaza por sí mismo.
 :::
+
+## Modo de solo lectura
+
+`cuilo mcp --read-only` ofrece solo las herramientas que no cambian nada. Un agente puede detectar el stack, describir piezas y planear cambios, pero no puede aplicarlos, deshacerlos ni ejecutar las comprobaciones del proyecto. Úsalo cuando quieras que un agente explore y proponga cambios sin preguntarte antes de cada llamada, o en un proyecto en el que todavía no confías.
+
+### Conecta un servidor de solo lectura
+
+<Tabs>
+<TabItem label="Claude Code">
+
+```sh
+claude mcp add cuilo -- cuilo mcp --read-only
+```
+
+Para compartir el servidor con todas las personas que trabajan en el proyecto, agrega `--scope project`. Claude Code lo escribe entonces en `.mcp.json`, en la raíz del proyecto:
+
+```sh
+claude mcp add --scope project cuilo -- cuilo mcp --read-only
+```
+
+</TabItem>
+<TabItem label="Codex">
+
+```sh
+codex mcp add cuilo -- cuilo mcp --read-only
+```
+
+O agrega el servidor al `config.toml` de Codex:
+
+```toml
+[mcp_servers.cuilo]
+command = "cuilo"
+args = ["mcp", "--read-only"]
+```
+
+</TabItem>
+<TabItem label="Cursor">
+
+Agrega el servidor a `.cursor/mcp.json` en el proyecto, o a `~/.cursor/mcp.json` para todos los proyectos:
+
+```json
+{
+  "mcpServers": {
+    "cuilo": { "type": "stdio", "command": "cuilo", "args": ["mcp", "--read-only"] }
+  }
+}
+```
+
+</TabItem>
+<TabItem label="Otros clientes">
+
+Dale al cliente el comando `cuilo` y los argumentos `["mcp", "--read-only"]`:
+
+```json
+{ "command": "cuilo", "args": ["mcp", "--read-only"] }
+```
+
+</TabItem>
+</Tabs>
+
+`--root` también funciona aquí, como en `cuilo mcp --read-only --root /path/to/project`.
+
+### Qué deja fuera el servidor
+
+| Herramienta | Por qué |
+| --- | --- |
+| `apply_plan` | Escribe en el proyecto. |
+| `undo` | Escribe en el proyecto. |
+| `verify_plan` | Ejecuta las comprobaciones del proyecto, con el código del pack en su lugar. |
+
+`tools/list` no las incluye, y una llamada a cualquiera de ellas falla con un error de protocolo que menciona `--read-only`. El propio servidor rechaza esas llamadas, así que el modo de solo lectura no depende de que el cliente respete las anotaciones.
+
+### Qué cambia en las demás herramientas
+
+Las otras 16 herramientas funcionan como siempre, con estos límites:
+
+- **No se escribe nada en disco**: ni en el proyecto, ni en su carpeta `.cuilo`, ni en tu configuración de usuario, ni en tu caché. cuilo abre el proyecto en solo lectura, así que cualquier escritura en él falla. `why` sigue reconstruyendo un original que no está en caché; solo omite guardarlo.
+- **No se descarga nada**: `add_pack`, y `plan_update` con `source`, cargan solo una carpeta o un pack que ya está en tu caché de cuilo. Cualquier otro origen falla con un error que lo explica. `openWorldHint` es false en todas las herramientas.
+- **Los borrados también son planes**: `plan_remove` planea un borrado como cualquier otro plan, y lo aplicas con `cuilo remove`.
+- **No se ejecuta ningún otro programa**: los planes no se formatean con los formateadores y linters del proyecto, aunque confíes en él. Los patchers integrados de cuilo reemplazan a los externos de tu configuración de usuario, y una actualización con migraciones de ast-grep se rechaza salvo que `migrate` sea `false`.
+
+Por eso, un plan de un servidor de solo lectura puede diferir de lo que escribe el mismo comando de `cuilo`. Para aplicar un cambio, ejecuta tú ese comando, como `cuilo add ui/atom Badge`, que te muestra el plan primero, o conecta un servidor sin `--read-only`.
 
 ## Revocar la confianza
 

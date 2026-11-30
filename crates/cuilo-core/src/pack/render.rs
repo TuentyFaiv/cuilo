@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use super::Piece;
 use crate::model::{
-	Dependency, Fact, Name, PatchSpec, PathError, RelPath, Stack, Targets, Values, Variant, shared_alternative,
+	Dependency, Fact, Locale, Name, PatchSpec, PathError, RelPath, Stack, Targets, Values, Variant, shared_alternative,
 };
 use crate::patch::Patch;
 use crate::template::{self, BlockError, Expr, ExprError, ReplaceError, Replacer};
@@ -24,6 +24,8 @@ pub(crate) struct RenderRequest<'a> {
 	pub variant: Option<&'a str>,
 	/// Output folder instead of the piece's target.
 	pub target: Option<&'a RelPath>,
+	/// The reader's locale, for the steps' translations.
+	pub locale: Option<&'a Locale>,
 }
 
 /// A rendered piece.
@@ -77,9 +79,7 @@ impl RenderedPatch {
 	/// The patch editing `file`, one of [`Self::files`].
 	pub fn at(&self, file: &RelPath) -> Patch {
 		let mut patch = self.patch.clone();
-		let (Patch::Anchor { file: edited, .. } | Patch::Import { file: edited, .. } | Patch::CssVars { file: edited, .. }) =
-			&mut patch;
-		edited.clone_from(file);
+		patch.file_mut().clone_from(file);
 		patch
 	}
 }
@@ -92,6 +92,9 @@ pub(crate) struct RenderedFile {
 	/// File contents.
 	#[serde(skip)]
 	pub contents: Vec<u8>,
+	/// The template it was rendered from, by its path in the piece's folder.
+	#[serde(skip)]
+	pub template: String,
 }
 
 impl std::fmt::Debug for RenderedFile {
@@ -99,6 +102,7 @@ impl std::fmt::Debug for RenderedFile {
 		f.debug_struct("RenderedFile")
 			.field("path", &self.path)
 			.field("len", &self.contents.len())
+			.field("template", &self.template)
 			.finish()
 	}
 }
@@ -108,12 +112,14 @@ impl std::fmt::Debug for RenderedFile {
 #[non_exhaustive]
 pub enum RenderError {
 	/// No variant matches the project's stack.
-	#[error("no variant matches this project{}; available: {}", mismatches(.majors), .available.join(", "))]
+	#[error("no variant matches this project{}; available: {}", mismatches(.majors, .frameworks), .available.join(", "))]
 	NoVariant {
 		/// Variant names.
 		available: Vec<String>,
 		/// Frameworks the project uses whose variants need another major.
 		majors: Vec<MajorMismatch>,
+		/// The project's `framework` values, which the `cuilo.json` the message suggests keeps.
+		frameworks: Vec<String>,
 	},
 	/// The requested variant does not exist.
 	#[error("variant `{0}` does not exist")]
@@ -159,14 +165,24 @@ pub struct MajorMismatch {
 	pub found: Vec<String>,
 }
 
-/// What [`RenderError::NoVariant`] says about `majors` after "no variant matches this project", or nothing.
-fn mismatches(majors: &[MajorMismatch]) -> String {
+/// What [`RenderError::NoVariant`] says about `majors` after "no variant matches this project", or nothing; the
+/// `stack` it suggests for a major cuilo cannot read keeps the project's other `frameworks`.
+fn mismatches(majors: &[MajorMismatch], frameworks: &[String]) -> String {
 	let explained: Vec<String> = majors
 		.iter()
 		.map(|major| {
 			let needed = major.needed.iter().cloned().collect::<Vec<_>>().join(" or ");
 			let found = if major.found.is_empty() {
-				format!("cuilo cannot read which {} version the project has", major.framework)
+				let example: Vec<String> = frameworks
+					.iter()
+					.chain(major.needed.first())
+					.map(|value| format!(r#""{value}""#))
+					.collect();
+				format!(
+					r#"cuilo cannot read which {framework} version the project has (set it in cuilo.json, as in "stack": {{"framework": [{example}]}})"#,
+					framework = major.framework,
+					example = example.join(", ")
+				)
 			} else {
 				format!("the project has {}", major.found.join(", "))
 			};
@@ -229,45 +245,52 @@ pub(crate) fn target(request: &RenderRequest<'_>) -> Result<Option<RelPath>, Ren
 	)
 }
 
-/// The piece's or its variant's own output folders for `request`, in order of preference, with `None` for the
-/// project root; never empty.
-pub(crate) fn own_targets(request: &RenderRequest<'_>) -> Result<Vec<Option<RelPath>>, RenderError> {
-	choose(request).map(|(_, own_targets, _)| own_targets)
+/// The variant `request` uses, if the piece has variants, and the piece's or that variant's own output folders, in
+/// order of preference, with `None` for the project root; the folders are never empty.
+pub(crate) fn own_targets<'a>(request: &RenderRequest<'a>) -> Result<OwnTargets<'a>, RenderError> {
+	choose(request).map(|(variant, own_targets, _)| (variant, own_targets))
 }
+
+/// The variant a request uses, if the piece has variants, and the piece's or that variant's own output folders in
+/// order of preference.
+pub(crate) type OwnTargets<'a> = (Option<&'a Variant>, Vec<Option<RelPath>>);
 
 /// The variant a request uses, if the piece has variants, the piece's or that variant's own output folders in order
 /// of preference, and the replacer of its examples.
 type Choice<'a> = (Option<&'a Variant>, Vec<Option<RelPath>>, Replacer);
 
+/// The variant `piece` renders with: `requested`, else the first whose facts `stack` has; `None` when the piece
+/// has no variants.
+pub(crate) fn variant<'a>(
+	piece: &'a Piece,
+	stack: &Stack,
+	requested: Option<&str>,
+) -> Result<Option<&'a Variant>, RenderError> {
+	let variants = &piece.manifest().variants;
+	if variants.is_empty() {
+		return Ok(None);
+	}
+	let found = match requested {
+		Some(name) => variants
+			.iter()
+			.find(|variant| variant.name.as_str() == name)
+			.ok_or_else(|| RenderError::UnknownVariant(name.to_owned()))?,
+		None => variants
+			.iter()
+			.find(|variant| stack.satisfies(&variant.when))
+			.ok_or_else(|| RenderError::NoVariant {
+				available: variants.iter().map(|variant| variant.name.to_string()).collect(),
+				majors: major_mismatches(variants, stack),
+				frameworks: stack.values(Fact::Framework).map(str::to_owned).collect(),
+			})?,
+	};
+	Ok(Some(found))
+}
+
 /// What `request` renders with.
 fn choose<'a>(request: &RenderRequest<'a>) -> Result<Choice<'a>, RenderError> {
 	let manifest = request.piece.manifest();
-	let variant = if manifest.variants.is_empty() {
-		None
-	} else if let Some(name) = request.variant {
-		Some(
-			manifest
-				.variants
-				.iter()
-				.find(|variant| variant.name.as_str() == name)
-				.ok_or_else(|| RenderError::UnknownVariant(name.to_owned()))?,
-		)
-	} else {
-		Some(
-			manifest
-				.variants
-				.iter()
-				.find(|variant| request.stack.satisfies(&variant.when))
-				.ok_or_else(|| RenderError::NoVariant {
-					available: manifest
-						.variants
-						.iter()
-						.map(|variant| variant.name.to_string())
-						.collect(),
-					majors: major_mismatches(&manifest.variants, request.stack),
-				})?,
-		)
-	};
+	let variant = variant(request.piece, request.stack, request.variant)?;
 	let replacer = Replacer::new(&request.piece.examples(request.values))?;
 	let own_targets = variant
 		.and_then(|variant| variant.target.as_ref())
@@ -278,13 +301,36 @@ fn choose<'a>(request: &RenderRequest<'a>) -> Result<Choice<'a>, RenderError> {
 	Ok((variant, own_targets, replacer))
 }
 
+/// What [`render`] renders the templates of a request with.
+pub(crate) struct TemplateContext {
+	/// The values the templates' conditions read: the stack's facts and the inputs.
+	pub conditions: Values,
+	/// Replaces the inputs' examples.
+	pub replacer: Replacer,
+}
+
+/// What `request` renders its templates with.
+pub(crate) fn template_context(request: &RenderRequest<'_>) -> Result<TemplateContext, RenderError> {
+	let (_, _, replacer) = choose(request)?;
+	Ok(TemplateContext {
+		conditions: conditions(request),
+		replacer,
+	})
+}
+
+/// The values the conditions of `request` read: its stack's facts and its inputs.
+fn conditions(request: &RenderRequest<'_>) -> Values {
+	let mut conditions = request.stack.condition_values();
+	conditions.extend(request.values.iter().map(|(name, value)| (name.clone(), value.clone())));
+	conditions
+}
+
 /// Renders `request`.
 pub(crate) fn render(request: &RenderRequest<'_>) -> Result<Rendered, RenderError> {
 	let manifest = request.piece.manifest();
 	let (variant, own_targets, replacer) = choose(request)?;
 
-	let mut conditions = request.stack.condition_values();
-	conditions.extend(request.values.iter().map(|(name, value)| (name.clone(), value.clone())));
+	let conditions = conditions(request);
 
 	let target = request
 		.target
@@ -318,7 +364,11 @@ pub(crate) fn render(request: &RenderRequest<'_>) -> Result<Rendered, RenderErro
 				})?
 				.into_bytes()
 		};
-		files.push(RenderedFile { path, contents });
+		files.push(RenderedFile {
+			path,
+			contents,
+			template: format!("{dir}/{template_path}"),
+		});
 	}
 
 	let mut dependencies = Vec::new();
@@ -331,7 +381,7 @@ pub(crate) fn render(request: &RenderRequest<'_>) -> Result<Rendered, RenderErro
 	for step in &manifest.steps {
 		if selected(&step.variants, step.when.as_deref(), variant, &conditions)? {
 			steps.push(RenderedStep {
-				text: replacer.apply(&step.text),
+				text: replacer.apply(manifest.step_text(step, request.locale)),
 				patches: patches(&step.patches, &replacer, &conditions)?,
 			});
 		}
@@ -414,6 +464,17 @@ fn patches(specs: &[PatchSpec], replacer: &Replacer, conditions: &Values) -> Res
 				selector: selector.clone(),
 				vars: vars.clone(),
 			},
+			PatchSpec::CssBlock {
+				block, declarations, ..
+			} => Patch::CssBlock {
+				file,
+				block: block.clone(),
+				declarations: declarations.clone(),
+			},
+			PatchSpec::Env { vars, .. } => Patch::Env {
+				file,
+				vars: vars.clone(),
+			},
 		};
 		patches.push(RenderedPatch { files, patch });
 	}
@@ -458,6 +519,7 @@ mod tests {
 			stack,
 			variant: None,
 			target: None,
+			locale: None,
 		})
 		.unwrap();
 		rendered.files.iter().map(|file| file.path.to_string()).collect()
@@ -491,6 +553,7 @@ mod tests {
 			stack: &stack,
 			variant: None,
 			target,
+			locale: None,
 		};
 		let (shared, legacy, other) = (
 			RelPath::new("shared").unwrap(),
@@ -502,10 +565,9 @@ mod tests {
 		let second = render(&request(Some(&legacy))).unwrap();
 		let elsewhere = render(&request(Some(&other))).unwrap();
 
-		assert_eq!(
-			own_targets(&request(None)).unwrap(),
-			[Some(shared.clone()), Some(legacy.clone())]
-		);
+		let (variant, alternatives) = own_targets(&request(None)).unwrap();
+		assert_eq!(variant.map(|variant| variant.name.as_str()), Some("kmp"));
+		assert_eq!(alternatives, [Some(shared.clone()), Some(legacy.clone())]);
 		assert_eq!(first.target, Some(shared));
 		assert_eq!(second.files[0].path.as_str(), "composeApp/user_card.kt");
 		assert!(first.at_default_target && second.at_default_target && !elsewhere.at_default_target);
@@ -519,6 +581,7 @@ mod tests {
 			stack: &Stack::default(),
 			variant: None,
 			target: None,
+			locale: None,
 		})
 	}
 
@@ -590,6 +653,7 @@ mod tests {
 				stack: &stack,
 				variant: None,
 				target: None,
+				locale: None,
 			})
 			.unwrap_err()
 			.to_string()
@@ -604,7 +668,20 @@ mod tests {
 		assert_eq!(
 			message(&[(Fact::Framework, "echo")]),
 			"no variant matches this project: the variants for echo need echo-v4 or echo-v5, and cuilo cannot read \
-			 which echo version the project has; available: solid, echo, echo-v5"
+			 which echo version the project has (set it in cuilo.json, as in \"stack\": {\"framework\": [\"echo\", \"echo-v4\"]}); \
+			 available: solid, echo, echo-v5"
+		);
+		assert_eq!(
+			message(&[(Fact::Framework, "solid"), (Fact::Framework, "solidstart"), typescript]),
+			"no variant matches this project: the variants for solid need solid-v2, and cuilo cannot read \
+			 which solid version the project has (set it in cuilo.json, as in \"stack\": {\"framework\": [\"solid\", \"solidstart\", \"solid-v2\"]}); \
+			 available: solid, echo, echo-v5",
+			"the suggested framework list drops a detected framework"
+		);
+		assert_eq!(
+			message(&[(Fact::Framework, "echo"), (Fact::Framework, "echo-v3")]),
+			"no variant matches this project: the variants for echo need echo-v4 or echo-v5, and the project has echo-v3; \
+			 available: solid, echo, echo-v5"
 		);
 		assert_eq!(
 			message(&[(Fact::Framework, "solid"), (Fact::Framework, "solid-v1")]),

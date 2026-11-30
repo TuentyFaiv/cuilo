@@ -45,6 +45,10 @@
       "additionalProperties": false,
       "description": "Which pack signatures to trust; official packs ship inside cuilo and need none.",
       "properties": {
+        "attestations": {
+          "description": "Require a GitHub attestation from its repository for every pack but official ones, as `--require-attestation`\ndoes: cuilo checks the attestation of a pack's release tarball with `gh attestation verify` before it uses it,\nloads a `gh:` source from the release tarball of its tag, and refuses packs from folders, `git:`, registry items\nand tarballs outside GitHub releases. Default `false`.",
+          "type": "boolean"
+        },
         "keys": {
           "additionalProperties": {
             "type": "string"

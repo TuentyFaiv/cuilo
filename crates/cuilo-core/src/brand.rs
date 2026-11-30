@@ -26,6 +26,9 @@ pub const CONFIG_FILES: [&str; 2] = [CONFIG_FILE_JSON, CONFIG_FILE_TOML];
 /// Lockfile with installed packs, hashes and per-file base versions.
 pub const LOCK_FILE: &str = concat!(brand_name!(), ".lock");
 
+/// Team policy at the project root, which no pack may write.
+pub const POLICY_FILE: &str = concat!(brand_name!(), ".policy.toml");
+
 /// Local, gitignored state folder: object cache and history.
 pub const STATE_DIR: &str = concat!(".", brand_name!());
 
@@ -51,6 +54,13 @@ pub const DOCS_URL: &str = "https://cuilo.dev";
 /// `/v<version>/`.
 pub const DOWNLOAD_URL: &str = "https://dl.cuilo.dev";
 
+/// The docs site's URL for this version's JSON Schema `file`, e.g.
+/// `https://cuilo.dev/schemas/v2.0.0/piece.schema.json`; each release's schemas stay there.
+#[must_use]
+pub fn schema_url(file: &str) -> String {
+	format!("{DOCS_URL}/schemas/v{}/{file}", env!("CARGO_PKG_VERSION"))
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -69,6 +79,17 @@ mod tests {
 		assert!(
 			NPM_PACKAGE.starts_with(&prefix),
 			"{NPM_PACKAGE} is not inside {NPM_SCOPE}"
+		);
+	}
+
+	#[test]
+	fn schema_url_should_name_this_version() {
+		assert_eq!(
+			schema_url("pack.schema.json"),
+			format!(
+				"https://cuilo.dev/schemas/v{}/pack.schema.json",
+				env!("CARGO_PKG_VERSION")
+			)
 		);
 	}
 

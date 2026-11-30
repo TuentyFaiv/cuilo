@@ -121,7 +121,8 @@ impl Engine {
 		}))
 	}
 
-	/// The original generated content of `path`: from the cache, or rebuilt from its pack and verified.
+	/// The original generated content of `path`: from the cache, or rebuilt from its pack, verified and
+	/// cached when the project can be written.
 	pub fn base<P: PackProvider + ?Sized>(&self, path: &RelPath, packs: &P) -> Result<Option<Vec<u8>>, EngineError> {
 		self.base_in(&self.lockfile()?, path, packs)
 	}
@@ -151,6 +152,7 @@ impl Engine {
 			stack: &instance.stack,
 			variant: instance.variant.as_ref().map(Name::as_str),
 			target: instance.target.as_ref(),
+			locale: None,
 		})?;
 		self.adapt_files(&instance.stack, &mut rendered.files, None);
 		let Some(file) = rendered.files.into_iter().find(|file| file.path == *path) else {
@@ -159,7 +161,8 @@ impl Engine {
 		if Digest::of(&file.contents) != record.base {
 			return Err(EngineError::BaseMismatch(path.clone()));
 		}
-		store.put(&file.contents)?;
+		// The original is verified, so caching it only saves a later rebuild.
+		let _ = store.put(&file.contents);
 		Ok(Some(file.contents))
 	}
 }

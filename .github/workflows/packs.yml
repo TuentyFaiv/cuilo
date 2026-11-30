@@ -88,6 +88,10 @@ jobs:
     env:
       GROUP: ${{ matrix.group }}
       LATEST: ${{ github.event_name == 'schedule' || inputs.latest == true }}
+      FLUTTER_VERSION: "3.50.1"
+      # The `sha256` of stable/linux/flutter_linux_3.50.1-stable.tar.xz in Google's release index,
+      # https://storage.googleapis.com/flutter_infra_release/releases/releases_linux.json.
+      FLUTTER_SHA256: 4ad17fc8462fbcef2ba19ff4a78c0a16b7147fde1add8578e267ea62cdb92678
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -116,11 +120,36 @@ jobs:
           enable-cache: true
           cache-dependency-glob: fixtures/stacks/*/uv.lock
       - if: matrix.group == 'flutter'
-        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        id: flutter-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          channel: stable
-          flutter-version: "3.50.1"
-          cache: true
+          path: ${{ runner.tool_cache }}/flutter/${{ env.FLUTTER_VERSION }}
+          key: flutter-${{ runner.os }}-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-${{ env.FLUTTER_SHA256 }}
+      - name: Download Flutter and check its SHA-256
+        if: matrix.group == 'flutter' && steps.flutter-cache.outputs.cache-hit != 'true'
+        env:
+          SDK: ${{ runner.tool_cache }}/flutter/${{ env.FLUTTER_VERSION }}
+        run: |
+          archive="$RUNNER_TEMP/flutter.tar.xz"
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$archive" \
+            "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz"
+          echo "$FLUTTER_SHA256  $archive" | sha256sum --check --strict
+          mkdir -p "$SDK"
+          tar -xJf "$archive" -C "$SDK" --strip-components=1
+          rm "$archive"
+      # Saved before any pack code runs, so the cache holds only what the checked archive contained.
+      - if: matrix.group == 'flutter' && steps.flutter-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.tool_cache }}/flutter/${{ env.FLUTTER_VERSION }}
+          key: ${{ steps.flutter-cache.outputs.cache-primary-key }}
+      - name: Put Flutter on the PATH
+        if: matrix.group == 'flutter'
+        env:
+          SDK: ${{ runner.tool_cache }}/flutter/${{ env.FLUTTER_VERSION }}
+        run: |
+          echo "$SDK/bin" >> "$GITHUB_PATH"
+          "$SDK/bin/flutter" --version
       - if: matrix.group == 'kotlin'
         uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:

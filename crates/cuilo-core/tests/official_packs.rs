@@ -11,10 +11,9 @@ use cuilo_core::{Engine, MemoryFs, Pack, PieceRequest, RelPath, UserConfig, Valu
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// Input values that share no word with any template example.
-const INPUTS: [(&str, &str); 5] = [
+/// Input values that share no word with any template example; `plural` takes its default, `StatusBadges`.
+const INPUTS: [(&str, &str); 4] = [
 	("name", "StatusBadge"),
-	("plural", "StatusBadges"),
 	("app", "Shop"),
 	("package", "dev.acme.shop"),
 	("module", "github.com/acme/shop"),
@@ -47,15 +46,22 @@ fn pack(name: &str) -> Result<Pack, Box<dyn Error>> {
 	Ok(Pack::load(&packs_dir().join(name))?)
 }
 
-/// The test inputs `piece` declares.
-fn inputs(pack: &Pack, piece: &str) -> Result<Values, Box<dyn Error>> {
-	let declared = &pack.piece(piece).ok_or("missing piece")?.manifest().inputs;
+/// The test inputs `piece` declares for the variant `engine` plans it with: `variant`, else the one its project's
+/// stack matches.
+fn inputs(engine: &Engine, pack: &Pack, piece: &str, variant: Option<&str>) -> Result<Values, Box<dyn Error>> {
+	let piece = pack.piece(piece).ok_or("missing piece")?;
+	let chosen = engine.variant(piece, variant)?.map(|variant| &variant.name);
+	let declared: Vec<&str> = piece
+		.manifest()
+		.inputs_for(chosen)
+		.map(|(name, _)| name.as_str())
+		.collect();
 	let mut inputs: Values = INPUTS
 		.iter()
-		.filter(|(name, _)| declared.contains_key(*name))
+		.filter(|(name, _)| declared.contains(name))
 		.map(|(name, value)| ((*name).to_owned(), Value::String((*value).to_owned())))
 		.collect();
-	if declared.contains_key("tests") {
+	if declared.contains(&"tests") {
 		inputs.insert("tests".to_owned(), Value::Bool(true));
 	}
 	Ok(inputs)
@@ -80,10 +86,11 @@ fn project(stack: &str, files: &[(&str, &str)]) -> Result<(Arc<MemoryFs>, Engine
 /// Renders one variant into an empty project with the given stack and returns its files and next steps.
 fn render(pack: &Pack, piece: &str, variant: &str, stack: &str) -> Result<Rendered, Box<dyn Error>> {
 	let (fs, engine) = project(stack, &[])?;
-	let inputs = inputs(pack, piece)?;
+	let inputs = inputs(&engine, pack, piece, Some(variant))?;
 
 	let plan = engine.plan(&PieceRequest {
 		pack,
+		required: &[],
 		piece,
 		inputs: &inputs,
 		variant: Some(variant),
@@ -165,20 +172,22 @@ fn official_packs() -> Result<Vec<Pack>, Box<dyn Error>> {
 	Ok(packs)
 }
 
-/// Adds `what` to `problems` unless it has an English description and a Mexican Spanish one that differs from it.
+/// Adds `what` to `problems` unless it has an English text and a Mexican Spanish one that differs from it.
 fn check_spanish(problems: &mut Vec<String>, what: &str, english: Option<&str>, spanish: Option<&str>) {
 	match (english, spanish) {
 		(None, _) => problems.push(format!("{what} has no description")),
-		(Some(_), None) => problems.push(format!("{what} has no es-mx description")),
+		(Some(_), None) => problems.push(format!("{what} has no es-mx translation")),
 		(Some(english), Some(spanish)) if english == spanish => {
-			problems.push(format!("{what} has an es-mx description that is still the English one"));
+			problems.push(format!(
+				"{what} has an es-mx translation that is still the English text"
+			));
 		}
 		_ => {}
 	}
 }
 
 #[test]
-fn official_packs_should_describe_every_pack_piece_and_input_in_mexican_spanish() -> TestResult {
+fn official_packs_should_describe_every_pack_piece_input_and_step_in_mexican_spanish() -> TestResult {
 	let spanish = Locale::new("es-mx")?;
 	let mut problems = Vec::new();
 	for pack in official_packs()? {
@@ -207,6 +216,23 @@ fn official_packs_should_describe_every_pack_piece_and_input_in_mexican_spanish(
 					input.description(),
 					translation
 						.and_then(|translation| translation.inputs.get(name))
+						.map(String::as_str),
+				);
+			}
+			for (number, step) in piece.steps.iter().enumerate() {
+				let Some(id) = &step.id else {
+					problems.push(format!(
+						"step {} of `{path}` has no `id` to translate it by",
+						number + 1
+					));
+					continue;
+				};
+				check_spanish(
+					&mut problems,
+					&format!("step `{id}` of `{path}`"),
+					Some(&step.text),
+					translation
+						.and_then(|translation| translation.steps.get(id))
 						.map(String::as_str),
 				);
 			}
@@ -251,9 +277,10 @@ fn every_official_template_should_resolve_its_relative_imports_in_each_import_st
 			for variant in &manifest.variants {
 				for (style, extensions) in [("imports-js", &["js"][..]), ("imports-ts", &["ts", "tsx"][..])] {
 					let (fs, engine) = project(&format!(r#"{{"import_style": ["{style}"]}}"#), &[])?;
-					let inputs = inputs(&pack, manifest.name.as_str())?;
+					let inputs = inputs(&engine, &pack, manifest.name.as_str(), Some(variant.name.as_str()))?;
 					let plan = engine.plan(&PieceRequest {
 						pack: &pack,
+						required: &[],
 						piece: manifest.name.as_str(),
 						inputs: &inputs,
 						variant: Some(variant.name.as_str()),
@@ -308,9 +335,10 @@ fn add_backend_pieces(
 	let (fs, engine) = project(stack, files)?;
 	let mut listing = String::new();
 	for &piece in pieces {
-		let inputs = inputs(&pack, piece)?;
+		let inputs = inputs(&engine, &pack, piece, None)?;
 		let plan = engine.plan(&PieceRequest {
 			pack: &pack,
+			required: &[],
 			piece,
 			inputs: &inputs,
 			variant: None,
@@ -530,9 +558,10 @@ fn backend_pack_should_import_with_js_extensions_in_a_node_project_whose_tsconfi
 	let pack = pack("backend")?;
 
 	for piece in ["resource", "middleware"] {
-		let inputs = inputs(&pack, piece)?;
+		let inputs = inputs(&engine, &pack, piece, None)?;
 		let plan = engine.plan(&PieceRequest {
 			pack: &pack,
+			required: &[],
 			piece,
 			inputs: &inputs,
 			variant: None,
@@ -733,17 +762,39 @@ fn backend_pack_should_wire_axum_into_its_entry_file() -> TestResult {
 /// The Kotlin files `cuilo add ui/atom` writes to a Compose Multiplatform project with these Gradle modules, and
 /// the folder `cuilo.lock` records for it.
 fn compose_multiplatform_atom(modules: &[&str]) -> Result<(Vec<String>, String), Box<dyn Error>> {
+	let builds: Vec<(&str, &str)> = modules.iter().map(|module| (*module, "")).collect();
+	compose_multiplatform_atom_in(&builds, COMPOSE_CATALOG)
+}
+
+/// The version catalog of the KMP wizard, with the plugins its modules apply.
+const COMPOSE_CATALOG: &str = "[plugins]\n\
+	composeMultiplatform = { id = \"org.jetbrains.compose\", version.ref = \"composeMultiplatform\" }\n\
+	composeCompiler = { id = \"org.jetbrains.kotlin.plugin.compose\", version.ref = \"kotlin\" }\n\
+	kotlinMultiplatform = { id = \"org.jetbrains.kotlin.multiplatform\", version.ref = \"kotlin\" }\n";
+/// A module of the KMP wizard that applies Compose.
+const COMPOSE_MODULE: &str = "plugins {\n    alias(libs.plugins.kotlinMultiplatform)\n    \
+	alias(libs.plugins.composeMultiplatform)\n    alias(libs.plugins.composeCompiler)\n}\n";
+/// A plain Kotlin Multiplatform module, such as the one the KMP wizard shares with a server.
+const KMP_MODULE: &str = "plugins {\n    alias(libs.plugins.kotlinMultiplatform)\n}\n\nkotlin {\n    jvm()\n}\n";
+
+/// Like [`compose_multiplatform_atom`], with each module's `build.gradle.kts` and the version catalog given.
+fn compose_multiplatform_atom_in(
+	modules: &[(&str, &str)],
+	catalog: &str,
+) -> Result<(Vec<String>, String), Box<dyn Error>> {
 	let pack = pack("ui")?;
-	let builds: Vec<String> = modules
+	let builds: Vec<(String, &str)> = modules
 		.iter()
-		.map(|module| format!("{module}/build.gradle.kts"))
+		.map(|(module, build)| (format!("{module}/build.gradle.kts"), *build))
 		.collect();
-	let files: Vec<(&str, &str)> = builds.iter().map(|path| (path.as_str(), "")).collect();
+	let mut files: Vec<(&str, &str)> = builds.iter().map(|(path, build)| (path.as_str(), *build)).collect();
+	files.push(("gradle/libs.versions.toml", catalog));
 	let (fs, engine) = project(r#"{"framework": ["compose-multiplatform", "compose"]}"#, &files)?;
 	let plan = engine.plan(&PieceRequest {
 		pack: &pack,
+		required: &[],
 		piece: "atom",
-		inputs: &inputs(&pack, "atom")?,
+		inputs: &inputs(&engine, &pack, "atom", None)?,
 		variant: None,
 		target: None,
 		granted: None,
@@ -787,6 +838,46 @@ fn compose_multiplatform_pieces_should_go_to_shared_or_else_to_the_older_compose
 	Ok(())
 }
 
+#[test]
+fn compose_multiplatform_pieces_should_go_to_the_module_that_applies_compose() -> TestResult {
+	let into = |module: &str| {
+		(
+			vec![
+				format!("{module}/src/commonMain/kotlin/dev/acme/shop/ui/atoms/StatusBadge.kt"),
+				format!("{module}/src/jvmTest/kotlin/dev/acme/shop/ui/atoms/StatusBadgeTest.kt"),
+			],
+			module.to_owned(),
+		)
+	};
+	let aliased = "[plugins]\ncompose-multiplatform = { id = \"org.jetbrains.compose\", version = \"1.12.2\" }\n";
+	let by_catalog_path = "plugins {\n    alias(libs.plugins.compose.multiplatform)\n}\n";
+	let by_id =
+		"plugins {\n    kotlin(\"multiplatform\")\n    id(\"org.jetbrains.kotlin.plugin.compose\") version \"2.4.21\"\n}\n";
+
+	let mixed = [("composeApp", COMPOSE_MODULE), ("shared", KMP_MODULE), ("server", "")];
+	assert_eq!(
+		compose_multiplatform_atom_in(&mixed, COMPOSE_CATALOG)?,
+		into("composeApp")
+	);
+	let mixed = [("composeApp", by_catalog_path), ("shared", KMP_MODULE)];
+	assert_eq!(compose_multiplatform_atom_in(&mixed, aliased)?, into("composeApp"));
+	let mixed = [("composeApp", by_id), ("shared", KMP_MODULE)];
+	assert_eq!(compose_multiplatform_atom_in(&mixed, "")?, into("composeApp"));
+	let both = [("composeApp", COMPOSE_MODULE), ("shared", COMPOSE_MODULE)];
+	assert_eq!(compose_multiplatform_atom_in(&both, COMPOSE_CATALOG)?, into("shared"));
+	let neither = [("composeApp", KMP_MODULE), ("shared", KMP_MODULE)];
+	assert_eq!(
+		compose_multiplatform_atom_in(&neither, COMPOSE_CATALOG)?,
+		into("shared")
+	);
+	let current = [("shared", COMPOSE_MODULE), ("desktopApp", COMPOSE_MODULE)];
+	assert_eq!(
+		compose_multiplatform_atom_in(&current, COMPOSE_CATALOG)?,
+		into("shared")
+	);
+	Ok(())
+}
+
 /// The variant `cuilo add backend/database` picks in an empty project with `stack`.
 fn database_variant(stack: &str) -> Result<String, Box<dyn Error>> {
 	chosen_variant("backend", "database", stack)
@@ -796,9 +887,10 @@ fn database_variant(stack: &str) -> Result<String, Box<dyn Error>> {
 fn chosen_variant(pack_name: &str, piece: &str, stack: &str) -> Result<String, Box<dyn Error>> {
 	let pack = pack(pack_name)?;
 	let (_, engine) = project(stack, &[])?;
-	let inputs = inputs(&pack, piece)?;
+	let inputs = inputs(&engine, &pack, piece, None)?;
 	let plan = engine.plan(&PieceRequest {
 		pack: &pack,
+		required: &[],
 		piece,
 		inputs: &inputs,
 		variant: None,

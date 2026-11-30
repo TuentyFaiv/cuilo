@@ -2,6 +2,10 @@
 
 mod scan;
 
+pub(crate) use scan::Named;
+
+use std::ops::Range;
+
 use crate::model::{ImportStyle, RelPath};
 
 /// Extensions of the files whose imports are rewritten, and that a specifier may name.
@@ -37,6 +41,18 @@ pub(crate) fn commonjs_by_extension(path: &RelPath) -> Option<bool> {
 		Some("mjs" | "mts") => Some(false),
 		_ => None,
 	}
+}
+
+/// Every module `code` names: of `import` and `export … from` statements, dynamic `import()` and, when
+/// `commonjs`, `require()` calls, skipping comments, strings and template literals.
+pub(crate) fn modules(code: &str, commonjs: bool) -> Vec<Named> {
+	scan::modules(code, commonjs)
+}
+
+/// The words of `code` that are code, skipping comments, strings, template text and regular expressions, and the
+/// statements that [`modules`] finds.
+pub(crate) fn words(code: &str) -> Vec<Range<usize>> {
+	scan::words(code)
 }
 
 /// Rewrites the relative specifiers in `code`, the text of or for the file at `file`, to `style`;

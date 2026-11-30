@@ -1,0 +1,21 @@
+---
+import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
+
+import type { GetStaticPaths } from "astro";
+
+import PackPage from "../../../../components/packs/pack-page.astro";
+import { COMMUNITY } from "../../../../packs";
+
+/** A page for each community pack of the directory's index, at `/directory/<namespace>/<name>/`. */
+export const getStaticPaths = (() =>
+	COMMUNITY.map((pack) => {
+		const [namespace, name] = pack.id.split("/");
+		return { params: { namespace, name }, props: { id: pack.id, description: pack.description ?? "" } };
+	})) satisfies GetStaticPaths;
+
+const { id, description } = Astro.props;
+---
+
+<StarlightPage frontmatter={{ title: id, description, tableOfContents: false, editUrl: false, fullBleed: true }}>
+	<PackPage name={id} />
+</StarlightPage>

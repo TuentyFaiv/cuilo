@@ -35,6 +35,37 @@ then the other backend stacks. The finder lists pieces by the same order, so it 
 for one stack with one ORM, such as `hono-drizzle`, count as that stack (Hono) in chips, filters and counts, and show
 their own name (`Hono · Drizzle`) where the site names the variant.
 
+### Community packs
+
+The community packs come from the directory's `index.json`, which `cuilo directory index` builds in
+[TuentyFaiv/cuilo-directory](https://github.com/TuentyFaiv/cuilo-directory) and commits to its `index` branch.
+`src/directory.ts` reads it once per build with [`@cuilo/sdk`](../../npm/sdk/), a workspace dependency, so the site
+checks the index with the same rules as cuilo: `fetchDirectoryIndex` asks the GitHub API for the `index` branch's
+commit, fetches `index.json` at that commit from `raw.githubusercontent.com`, and refuses any string that could hold
+markup. `src/directory-index.ts` picks the index for the build, from the variables below or the snapshot, and
+`src/community.ts` turns each entry into a pack the directory and pack pages show, with its tier and the version
+`latestVersion` picks; `src/pages/directory/[namespace]/[name].astro` gives each its page. The directory names the
+commit it shows. The copy commands come from `src/pieces.ts`, which puts nothing but plain words into a command.
+
+The site imports the SDK from its source, `npm/sdk/src`, through `paths` in `tsconfig.json`, so the build and the tests
+need no build of the SDK first.
+
+| Variable                 | What it does                                                                                                         |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| `CUILO_DIRECTORY_INDEX`  | Read this local `index.json` instead of GitHub, e.g. `tests/fixtures/directory-index.json`; `snapshot` for no packs. |
+| `CUILO_DIRECTORY_COMMIT` | Read `index.json` at this commit of the directory, or record it for a local file, instead of the `index` branch's.   |
+| `CUILO_DIRECTORY_STRICT` | `1` fails the build when the index cannot be fetched or is invalid. Set it for production builds.                    |
+| `GITHUB_TOKEN`           | Optional; sent to the GitHub API only, for a higher rate limit.                                                      |
+
+While the directory or its `index` branch does not exist, GitHub answers 404 and the build uses the committed empty
+snapshot, `src/data/directory.json`, even in strict mode. Any other failure uses the snapshot too, with a warning, so
+local and preview builds work offline, unless `CUILO_DIRECTORY_STRICT=1` makes it fail, so a production deploy never
+silently drops the community packs. The directory's CI calls the production build's deploy hook after each new index.
+
+`bun test apps/docs/tests` runs the loader's tests against `tests/fixtures/directory-index.json`; to see the fixture's
+packs on the site, build with `CUILO_DIRECTORY_INDEX=$PWD/apps/docs/tests/fixtures/directory-index.json`, and add
+`CUILO_DIRECTORY_COMMIT=0123456789abcdef0123456789abcdef01234567` to see the commit too.
+
 The site has no native `<select>`: `src/components/select-menu.astro` is the one select the finder, the directory's
 sort and the language and theme pickers share.
 
@@ -55,13 +86,13 @@ hand.
 
 The settings live in the Cloudflare dashboard (**Workers & Pages** → `cuilo` → **Settings** → **Builds**):
 
-| Setting           | Production                                                                               | Previews                      |
-| ----------------- | ---------------------------------------------------------------------------------------- | ----------------------------- |
-| Branch            | `main`                                                                                   | every other branch            |
-| Root directory    | `/` (the repository root, where `bun.lock` and `bunfig.toml` are)                        | `/`                           |
-| Build command     | `bun run docs:build`                                                                     | `bun run docs:build`          |
-| Deploy command    | `bun run docs:deploy`                                                                    | `bun run docs:deploy-preview` |
-| Build watch paths | Include `apps/docs/*`, `package.json`, `bun.lock`, `bunfig.toml`, `npm/cli/package.json` | the same                      |
+| Setting           | Production                                                                                            | Previews                      |
+| ----------------- | ----------------------------------------------------------------------------------------------------- | ----------------------------- |
+| Branch            | `main`                                                                                                | every other branch            |
+| Root directory    | `/` (the repository root, where `bun.lock` and `bunfig.toml` are)                                     | `/`                           |
+| Build command     | `bun run docs:build`                                                                                  | `bun run docs:build`          |
+| Deploy command    | `bun run docs:deploy`                                                                                 | `bun run docs:deploy-preview` |
+| Build watch paths | Include `apps/docs/*`, `npm/sdk/*`, `package.json`, `bun.lock`, `bunfig.toml`, `npm/cli/package.json` | the same                      |
 
 Workers Builds runs `bun install --frozen-lockfile` before the build command, with the Bun version from
 `packageManager` in the root `package.json`.

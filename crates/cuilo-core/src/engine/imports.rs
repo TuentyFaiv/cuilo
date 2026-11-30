@@ -63,7 +63,7 @@ impl Engine {
 		let (file, text) = match patch {
 			Patch::Import { file, import } => (file, import),
 			Patch::Anchor { file, insert, .. } => (file, insert),
-			Patch::CssVars { .. } => return,
+			Patch::CssVars { .. } | Patch::CssBlock { .. } | Patch::Env { .. } => return,
 		};
 		if style == ImportStyle::Extensionless || !imports::is_code_file(file) {
 			return;

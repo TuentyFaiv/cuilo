@@ -29,7 +29,7 @@ before = "sha256:02406feece435d3a980369d5c9da74b96f84fe3af9a628efd7aa16b82de7dd9
 after = "sha256:2264dd961c2677f19322a5195974cadc59297f8e1a063702354592b2473eef8f"
 ```
 
-A missing `before` means the file did not exist, and a missing `after` means the transaction deleted it. A transaction that created folders lists them in `created_dirs`. The content behind each hash is stored in `.cuilo/objects/`, which also keeps the originals that [updates](/guides/updates/) merge from.
+A missing `before` means the file did not exist, and a missing `after` means the transaction deleted it. A transaction that created folders lists them in `created_dirs`, and one that deleted the last file of a folder, as [`cuilo remove`](/guides/packs-and-pieces/#remove-a-piece) can, removes the folder too; undo brings it back with the file. A folder cuilo cannot remove stays, and the deletion is still journaled, so undo still brings the file back. The content behind each hash is stored in `.cuilo/objects/`, which also keeps the originals that [updates](/guides/updates/) merge from.
 
 `.cuilo/` holds its own `.gitignore`, so Git ignores it. History is local to your copy of the project. Deleting the folder is safe, but you lose undo, and updates have to rebuild originals from the old pack version.
 

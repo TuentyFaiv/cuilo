@@ -9,7 +9,7 @@ editUrl: false
 
 `piece.toml`: one piece's inputs, templates and patches.
 
-Editors can complete and check this file with its JSON Schema, [`piece.schema.json`](https://github.com/TuentyFaiv/cuilo/blob/main/schemas/piece.schema.json).
+Editors can complete and check this file with its JSON Schema, [`piece.schema.json`](https://cuilo.dev/schemas/v2.0.0-alpha.2/piece.schema.json). `cuilo pack capture` starts the manifests it writes with `#:schema https://cuilo.dev/schemas/v2.0.0-alpha.2/piece.schema.json`, which Taplo (Even Better TOML) and Tombi read; add that line to the manifests you write yourself. Other versions are listed in [JSON Schemas](/reference/schemas/).
 
 ## Fields
 
@@ -30,6 +30,8 @@ Only needed to develop and test.
 **Type:** `string` · required
 
 Registry, which also decides the project file the package is added to.
+
+One of `npm`, `cargo`, `pypi`, `go`, `pub`, `rubygems`, `packagist`.
 
 #### `dependencies[].features`
 
@@ -95,9 +97,25 @@ Default: `{}`.
 
 #### `inputs.<key>.default`
 
-**Type:** `string` or `boolean` or `number` · optional
+**Type:** `string` or `object` or `boolean` or `number` · optional
 
-Value used when none is given.
+Value used when none is given: a text, or one derived from another input, e.g. `{ from = "name",
+transform = "plural" }`.
+
+##### `inputs.<key>.default.from`
+
+**Type:** `string` · required
+
+The input whose value it starts from, e.g. `name`: another string input of the piece, with no derived
+default of its own, that applies to every variant this one does.
+
+##### `inputs.<key>.default.transform`
+
+**Type:** `string` · required
+
+What is done to that value.
+
+One of `plural`.
 
 #### `inputs.<key>.description`
 
@@ -124,6 +142,13 @@ Question asked when no value is given.
 **Type:** `string` · required
 
 One of `string`, `bool`, `enum`, `number`.
+
+#### `inputs.<key>.variants`
+
+**Type:** `array of string` · optional
+
+Variants it applies to, e.g. `["compose", "compose-multiplatform"]`; empty for every variant. Only the
+chosen variant's inputs are asked for, checked and recorded in `cuilo.lock`.
 
 #### `inputs.<key>.default_when`
 
@@ -162,6 +187,8 @@ Only when `type` is `number`.
 **Type:** `string` · optional
 
 What the piece is for.
+
+One of `piece`, `preset`, `config`.
 
 Default: `"piece"`.
 
@@ -202,13 +229,15 @@ Text to insert; may contain examples.
 
 **Type:** `string` · required
 
-One of `anchor`, `import`, `css_vars`.
+One of `anchor`, `import`, `css_vars`, `css_block`, `env`.
 
 #### `patches[].position`
 
 **Type:** `string` · optional
 
 Where to insert relative to the anchor line.
+
+One of `after`, `before`.
 
 Default: `"after"`.
 
@@ -236,11 +265,27 @@ The block's selector or at-rule, e.g. `:root`, `.dark` or `@theme inline`.
 
 Properties without the leading `--`, e.g. `sidebar-border = "220 13% 91%"`.
 
+#### `patches[].block`
+
+**Type:** `array of string` · optional
+
+Headers of the block and of the blocks around it, outermost first, e.g. `["@layer base", "h1"]`. Empty
+or left out for the top level, where only `@` statements go: `@import`s after the file's leading imports,
+others after its leading statements.
+
+#### `patches[].declarations`
+
+**Type:** `array of string` · required
+
+Declarations and statements in order, without the `;`, e.g. `"font-size: var(--text-2xl)"` or
+`"@apply border-border"`.
+
 ### `requires`
 
 **Type:** `array of string` · optional
 
-Pieces of the same pack this one builds on; added first when the project lacks them.
+Pieces this one builds on, added first when the project lacks them: a piece of the same pack, e.g.
+`error`, or of a pack in `[requires]` of `pack.toml`, e.g. `@acme/base/button`.
 
 ### `schema_version`
 
@@ -254,6 +299,13 @@ Manifest format version; must be `1`.
 
 Setup the user does after `cuilo add`, such as mounting new routes; listed as next steps unless
 cuilo applies the step's own patches.
+
+#### `steps[].id`
+
+**Type:** `string` · optional
+
+Names the step for its translations, e.g. `mount-routes`; lowercase letters, digits and `-`, unique in the
+piece. A step needs one to be translated.
 
 #### `steps[].patches`
 
@@ -287,13 +339,15 @@ Text to insert; may contain examples.
 
 **Type:** `string` · required
 
-One of `anchor`, `import`, `css_vars`.
+One of `anchor`, `import`, `css_vars`, `css_block`, `env`.
 
 ##### `steps[].patches[].position`
 
 **Type:** `string` · optional
 
 Where to insert relative to the anchor line.
+
+One of `after`, `before`.
 
 Default: `"after"`.
 
@@ -320,6 +374,21 @@ The block's selector or at-rule, e.g. `:root`, `.dark` or `@theme inline`.
 **Type:** `map of string` · required
 
 Properties without the leading `--`, e.g. `sidebar-border = "220 13% 91%"`.
+
+##### `steps[].patches[].block`
+
+**Type:** `array of string` · optional
+
+Headers of the block and of the blocks around it, outermost first, e.g. `["@layer base", "h1"]`. Empty
+or left out for the top level, where only `@` statements go: `@import`s after the file's leading imports,
+others after its leading statements.
+
+##### `steps[].patches[].declarations`
+
+**Type:** `array of string` · required
+
+Declarations and statements in order, without the `;`, e.g. `"font-size: var(--text-2xl)"` or
+`"@apply border-border"`.
 
 #### `steps[].text`
 
@@ -350,7 +419,7 @@ Default output folder, relative to the project root; may contain examples. Empty
 
 **Type:** `map of object` · optional
 
-The piece's description and input descriptions in other languages, by locale, e.g.
+The piece's description, input descriptions and steps in other languages, by locale, e.g.
 `[translations.es-mx]`. Readers in that locale see them, and the English text where they give none.
 
 #### `translations.<key>.description`
@@ -365,6 +434,14 @@ The piece's `description` in this locale; the piece must have a `description`.
 
 Input descriptions in this locale, by input name, e.g. ``name = "Nombre del componente, p. ej.
 `status-badge`."``. Each must name an input of the piece that has a `description`.
+
+#### `translations.<key>.steps`
+
+**Type:** `map of string` · optional
+
+Step texts in this locale, by the step's `id`, e.g. ``mount-routes = "Monta las rutas con
+`app.route(…)`."``; may contain examples, which are replaced as in the English text. Each must name a step
+of the piece.
 
 ### `variants`
 
@@ -389,8 +466,9 @@ Recorded in the lockfile; lowercase letters, digits and `-`.
 **Type:** `string` or `array of string` · optional
 
 Output folder instead of the piece's `target`, e.g. `lib/ui` for Flutter. A list gives alternatives in order
-of preference, none of them the root: the first folder the project has is used, or the first alternative when
-it has none, e.g. `["shared", "composeApp"]`.
+of preference, none of them the root: the first folder the project has is used, a Gradle module applying a
+plugin of the variant's `framework` first, or the first alternative when it has none, e.g.
+`["shared", "composeApp"]`.
 
 #### `variants[].when`
 

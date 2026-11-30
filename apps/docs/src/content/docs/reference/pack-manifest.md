@@ -9,7 +9,7 @@ editUrl: false
 
 `pack.toml`: a pack's name, version and permissions.
 
-Editors can complete and check this file with its JSON Schema, [`pack.schema.json`](https://github.com/TuentyFaiv/cuilo/blob/main/schemas/pack.schema.json).
+Editors can complete and check this file with its JSON Schema, [`pack.schema.json`](https://cuilo.dev/schemas/v2.0.0-alpha.2/pack.schema.json). `cuilo pack capture` starts the manifests it writes with `#:schema https://cuilo.dev/schemas/v2.0.0-alpha.2/pack.schema.json`, which Taplo (Even Better TOML) and Tombi read; add that line to the manifests you write yourself. Other versions are listed in [JSON Schemas](/reference/schemas/).
 
 ## Fields
 
@@ -113,6 +113,16 @@ Whether the pack may add dependencies.
 Paths the pack may create or modify.
 
 Default: `[]`.
+
+### `requires`
+
+**Type:** `map of string` · optional
+
+Other packs this one builds on, each with the versions it accepts in Cargo's syntax, such as
+`"@acme/base" = "^1.2"`. A key is `@namespace/pack`, a pack in a namespace of the project's `sources`, or
+`official:<name>`, a pack built into cuilo. When the pack loads or updates, cuilo keeps the version
+`cuilo.lock` has while every pack's range accepts it, else takes the highest one that does, and records it in
+`cuilo.lock`. Pieces can then require their pieces, e.g. `requires = ["@acme/base/button"]`.
 
 ### `schema_version`
 

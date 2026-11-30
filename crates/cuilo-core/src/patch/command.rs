@@ -10,7 +10,8 @@ use crate::process;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Runs an external program for one patch kind.
+/// Runs an external program for one patch kind, in the folder the user's tools run in with a minimal
+/// environment, so the project's own config and packages cannot steer it.
 #[derive(Clone, Debug)]
 pub struct CommandPatcher {
 	name: String,
@@ -62,8 +63,16 @@ impl Patcher for CommandPatcher {
 			patch,
 		})
 		.map_err(|error| self.fail(error.to_string()))?;
-		let output =
-			process::run(&self.program, &self.args, request, TIMEOUT).map_err(|error| self.fail(error.to_string()))?;
+		let fail = |error: process::RunError| self.fail(error.to_string());
+		let program = process::locate(&self.program).map_err(fail)?;
+		let output = process::run_tool(
+			&program,
+			&self.args,
+			request,
+			TIMEOUT,
+			&process::tool_dir().map_err(fail)?,
+		)
+		.map_err(fail)?;
 		if !output.status.success() {
 			return Err(self.fail(format!("exited with {}", output.status)));
 		}

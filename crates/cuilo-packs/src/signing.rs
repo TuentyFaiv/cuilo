@@ -7,17 +7,19 @@ use cuilo_core::Pack;
 use cuilo_core::workspace::SigningConfig;
 use minisign_verify::{PublicKey, Signature};
 
-use crate::SourceError;
-
-/// Key ids revoked by the cuilo project, refused for every user.
-const REVOKED: &str = include_str!("../revoked-keys.txt");
+use crate::{Revocations, SourceError};
 
 /// Trusted keys and revocations from the user config.
 #[derive(Clone, Debug, Default)]
 pub struct Trust {
 	/// Each trusted key by key id: its name in the config, its text and the key.
 	keys: BTreeMap<String, (String, String, PublicKey)>,
+	/// Keys trusted for one pack each, as the community directory pins them: by pack name, the key's id, text and key.
+	listed: BTreeMap<String, (String, String, PublicKey)>,
+	/// `signing.revoked` in the user config.
 	revoked: BTreeSet<String>,
+	/// The key ids the cuilo project revokes.
+	revocations: Revocations,
 	require: bool,
 }
 
@@ -43,18 +45,83 @@ impl Trust {
 				}
 			}
 		}
-		let mut revoked: BTreeSet<String> = REVOKED
-			.lines()
-			.map(str::trim)
-			.filter(|line| !line.is_empty() && !line.starts_with('#'))
-			.map(str::to_ascii_uppercase)
-			.collect();
-		revoked.extend(config.revoked.iter().map(|id| id.trim().to_ascii_uppercase()));
 		Ok(Self {
 			keys,
-			revoked,
+			listed: BTreeMap::new(),
+			revoked: config.revoked.iter().map(|id| id.trim().to_ascii_uppercase()).collect(),
+			revocations: Revocations::built_in(),
 			require: config.require,
 		})
+	}
+
+	/// Also refuses the keys `revocations` revokes, such as the list the cuilo project publishes, instead of only the
+	/// one built into cuilo.
+	#[must_use]
+	pub fn revocations(mut self, revocations: Revocations) -> Self {
+		self.revocations = revocations;
+		self
+	}
+
+	/// The same trust, reading the published revocation list only from the cache: nothing downloads.
+	#[must_use]
+	pub fn offline(mut self) -> Self {
+		self.revocations = self.revocations.offline();
+		self
+	}
+
+	/// Also trusts `key` for the pack named `name` only, as a community directory listing pins it; for that pack it
+	/// counts as a trusted key, also when the user config requires signatures.
+	pub fn listed(mut self, name: &str, key: &str) -> Result<Self, SourceError> {
+		let text = key.trim();
+		let invalid = || {
+			SourceError::Signature(format!(
+				"the directory lists pack `{name}` with `{text}`, which is not a minisign public key"
+			))
+		};
+		let parsed = PublicKey::from_base64(text).map_err(|_| invalid())?;
+		let id = key_id(text, 32).ok_or_else(invalid)?;
+		self.listed.insert(name.to_owned(), (id, text.to_owned(), parsed));
+		Ok(self)
+	}
+
+	/// Whether `key`, a whole public key, is trusted for any pack: in the user config or a team policy.
+	#[must_use]
+	pub fn knows(&self, key: &str) -> bool {
+		let key = key.trim();
+		self.keys.values().any(|(_, text, _)| text == key)
+	}
+
+	/// Requires a valid signature by a trusted key on every pack.
+	#[must_use]
+	pub fn requiring(mut self) -> Self {
+		self.require = true;
+		self
+	}
+
+	/// Also trusts `key`, a minisign public key that `label`, such as a team policy, lists; a key id it shares with
+	/// another trusted key is refused.
+	pub fn trusting(mut self, label: &str, key: &str) -> Result<Self, SourceError> {
+		let invalid = || SourceError::Signature(format!("{label} lists `{key}`, which is not a minisign public key"));
+		let text = key.trim();
+		let parsed = PublicKey::from_base64(text).map_err(|_| invalid())?;
+		let id = key_id(text, 32).ok_or_else(invalid)?;
+		match self.keys.get(&id) {
+			Some((other, _, trusted)) if *trusted != parsed => {
+				let other = if other.starts_with('`') {
+					other.clone()
+				} else {
+					format!("`signing.keys.{other}`")
+				};
+				Err(SourceError::Signature(format!(
+					"{label} lists the key `{text}`, whose key id {id} is also the id of a different key in {other}; keep only the one you meant to trust"
+				)))
+			}
+			Some(_) => Ok(self),
+			None => {
+				self.keys.insert(id, (label.to_owned(), text.to_owned(), parsed));
+				Ok(self)
+			}
+		}
 	}
 
 	/// Checks `pack`'s signature, recording a trusted signer; bad or revoked signatures are always
@@ -74,10 +141,15 @@ impl Trust {
 		let signature =
 			Signature::decode(text).map_err(|_| refuse("`pack.minisig` is not a minisign signature".to_owned()))?;
 		let id = signature_key_id(text).ok_or_else(|| refuse("`pack.minisig` is not a minisign signature".to_owned()))?;
-		if self.revoked.contains(&id) {
+		if self.revoked.contains(&id) || self.revocations.revokes(&id) {
 			return Err(refuse(format!("signed by key {id}, which is revoked")));
 		}
-		let Some((_, text, key)) = self.keys.get(&id) else {
+		let listed = self
+			.listed
+			.get(name.as_str())
+			.filter(|(listed, _, _)| *listed == id)
+			.map(|(_, text, key)| (text, key));
+		let Some((text, key)) = self.keys.get(&id).map(|(_, text, key)| (text, key)).or(listed) else {
 			return if self.require {
 				Err(refuse(format!(
 					"signed by key {id}, which you have not trusted; add it to `signing.keys` in your user config"
@@ -97,6 +169,11 @@ impl Trust {
 #[must_use]
 pub fn signer_id(signer: &str) -> Option<String> {
 	key_id(signer, 32)
+}
+
+/// The key id that `pack`'s signature names, whether or not that key is trusted.
+pub(crate) fn signature_key(pack: &Pack) -> Option<String> {
+	signature_key_id(pack.signature()?)
 }
 
 /// The key id in a signature file: the second line holds the algorithm, the id and the signature.
@@ -161,6 +238,52 @@ pub(crate) mod tests {
 	const SAME_ID_SIG: &str = "untrusted comment: signature from minisign secret key\nRURoNVPtXUMWTyT4zc0VLLr16UnsUh0xb23AnMRM8fy0AJXnWnBTHqZp7a+J2uQ5EVQxGS3E53TFnW1SoDXrBENGcZIJm0t1iA8=\ntrusted comment: cuilo test\nkJWxGryoSrLgF8OObUm8hp1aeC4Sa3UbJidVhVcfFHw9niitQcyvLf+z3GD6501mfpib0qg2Evn1cAx/C/OfCQ==\n";
 	pub(crate) const OTHER_SIG: &str = "untrusted comment: signature from rsign secret key\nRUS2bhPjKGEn5PvKDpUp7vihcsdInstThp3QgUjD7oB4AdjlFQfiohxVBcJ3RRaW/NyFsrhA5s6wllZ98YX69VprmJVONuLT2Qc=\ntrusted comment: cuilo test\nfaWk6i4LV8dwOqjxPvXhe/ELf2LWFPBxWDpeItmiTVbQYn7FKaQkDBNAmWMwBzKgC1EvVhVCMvQ4SarWIAIhDg==\n";
 
+	/// A key pair made for one test run, which signs packs the way `cuilo pack build --sign` does.
+	pub(crate) struct TestKey(minisign::KeyPair);
+
+	impl TestKey {
+		pub(crate) fn new() -> Self {
+			Self(minisign::KeyPair::generate_unencrypted_keypair().unwrap())
+		}
+
+		/// Its key id, as minisign prints it.
+		pub(crate) fn id(&self) -> String {
+			signer_id(&self.0.pk.to_base64()).unwrap()
+		}
+
+		/// Trust in this key alone, without requiring signatures.
+		pub(crate) fn trust(&self) -> Trust {
+			Trust::new(&SigningConfig {
+				require: false,
+				keys: BTreeMap::from([("test".to_owned(), self.0.pk.to_base64())]),
+				revoked: Vec::new(),
+				attestations: false,
+			})
+			.unwrap()
+		}
+
+		/// `files`, a pack whose paths start with `prefix`, with a `pack.minisig` by this key added.
+		pub(crate) fn sign(&self, prefix: &str, files: &[(String, String)]) -> Vec<(String, String)> {
+			let inside: BTreeMap<String, Vec<u8>> = files
+				.iter()
+				.filter_map(|(path, text)| Some((path.strip_prefix(prefix)?.to_owned(), text.clone().into_bytes())))
+				.collect();
+			let message = Pack::from_files(inside).unwrap().signed_message();
+			let signature = minisign::sign(
+				Some(&self.0.pk),
+				&self.0.sk,
+				message.as_bytes(),
+				Some(message.trim_end()),
+				None,
+			)
+			.unwrap()
+			.into_string();
+			let mut signed = files.to_vec();
+			signed.push((format!("{prefix}pack.minisig"), signature));
+			signed
+		}
+	}
+
 	const PACK: &str = "schema_version = 1\nname = \"acme-ui\"\nversion = \"1.0.0\"\n";
 	const PIECE: &str = "schema_version = 1\nname = \"atom\"\ntarget = \"src\"\n";
 
@@ -182,6 +305,7 @@ pub(crate) mod tests {
 			require,
 			keys: BTreeMap::from([("acme".to_owned(), TRUSTED_KEY.to_owned())]),
 			revoked: revoked.iter().map(|id| (*id).to_owned()).collect(),
+			attestations: false,
 		})
 		.unwrap()
 	}
@@ -208,6 +332,7 @@ pub(crate) mod tests {
 				("other".to_owned(), second.to_owned()),
 			]),
 			revoked: Vec::new(),
+			attestations: false,
 		};
 
 		let error = Trust::new(&keys(SAME_ID_KEY)).unwrap_err();
@@ -222,6 +347,7 @@ pub(crate) mod tests {
 			require: true,
 			keys: BTreeMap::from([("other".to_owned(), SAME_ID_KEY.to_owned())]),
 			revoked: Vec::new(),
+			attestations: false,
 		})
 		.unwrap();
 
@@ -243,6 +369,79 @@ pub(crate) mod tests {
 			.unwrap_err();
 
 		assert!(error.to_string().contains("does not match"), "{error}");
+	}
+
+	/// A pack signed by `key`.
+	fn signed_by(key: &TestKey) -> Pack {
+		let files = [
+			("pack.toml", PACK),
+			("pieces/atom/piece.toml", PIECE),
+			("pieces/atom/files/atom.ts", "x\n"),
+		]
+		.map(|(path, text)| (path.to_owned(), text.to_owned()));
+		Pack::from_files(
+			key
+				.sign("", &files)
+				.into_iter()
+				.map(|(path, text)| (path, text.into_bytes()))
+				.collect(),
+		)
+		.unwrap()
+	}
+
+	#[test]
+	fn verify_should_refuse_a_key_the_built_in_list_revokes() {
+		let key = TestKey::new();
+		let built_in = crate::revocations::List {
+			serial: 1,
+			keys: BTreeSet::from([key.id()]),
+		};
+
+		let error = key
+			.trust()
+			.revocations(Revocations::built_in().with_built_in(built_in))
+			.verify(signed_by(&key))
+			.unwrap_err();
+
+		assert_eq!(
+			error.to_string(),
+			format!("pack `acme-ui`: signed by key {}, which is revoked", key.id())
+		);
+		assert!(key.trust().verify(signed_by(&key)).is_ok());
+	}
+
+	#[test]
+	fn verify_should_refuse_a_key_the_published_list_revokes_fresh_or_cached() {
+		use crate::revocations::tests::{ListKey, Served, URL};
+
+		let key = TestKey::new();
+		let release = ListKey::new();
+		let served = std::sync::Arc::new(Served::default());
+		served.serve(&release.list(2, &[&key.id()]));
+		let cache = tempfile::tempdir().unwrap();
+		let published =
+			|fetch: std::sync::Arc<Served>| Revocations::new(URL, release.public(), Some(cache.path()), fetch).notify(|_| {});
+
+		let unsigned = key
+			.trust()
+			.revocations(published(served.clone()))
+			.verify(pack("x\n", None));
+		let asked_for_unsigned = served.asked();
+		let fresh = key
+			.trust()
+			.revocations(published(served.clone()))
+			.verify(signed_by(&key));
+		let cached = key
+			.trust()
+			.revocations(published(std::sync::Arc::new(Served::default())))
+			.offline()
+			.verify(signed_by(&key));
+
+		assert!(unsigned.is_ok());
+		assert_eq!(asked_for_unsigned, 0, "an unsigned pack needs no revocation list");
+		assert!(fresh.unwrap_err().to_string().ends_with("which is revoked"));
+		assert!(cached.unwrap_err().to_string().ends_with("which is revoked"));
+		assert_eq!(served.asked(), 2);
 	}
 
 	#[test]

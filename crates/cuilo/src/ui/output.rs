@@ -6,6 +6,7 @@ use std::io::IsTerminal;
 use cuilo_core::engine::Verification;
 use cuilo_core::history::Transaction;
 use cuilo_core::plan::{Action, Plan, Rejected, Validated};
+use cuilo_core::policy::Violation;
 use serde::Serialize;
 
 use super::{printable, printable_line};
@@ -98,10 +99,29 @@ impl Output {
 				);
 			}
 		}
+		if !plan.kept().is_empty() {
+			text.push_str("Kept:\n");
+			for kept in plan.kept() {
+				let _ = writeln!(text, "  {}: {}", kept.path, printable_line(&kept.reason));
+			}
+		}
 		if !plan.notes().is_empty() {
 			text.push_str("Notes:\n");
 			for note in plan.notes() {
 				let _ = writeln!(text, "  {}: {}", note.path, printable_line(&note.message));
+			}
+		}
+		text.push_str(&self.violations(plan.violations()));
+		text
+	}
+
+	/// The team policy rules something breaks, or nothing when it breaks none.
+	pub fn violations(self, violations: &[Violation]) -> String {
+		let mut text = String::new();
+		if !violations.is_empty() {
+			let _ = writeln!(text, "{}", self.paint("31;1", "Blocked by the team policy:"));
+			for violation in violations {
+				let _ = writeln!(text, "  {}", printable_line(&violation.message));
 			}
 		}
 		text
@@ -157,6 +177,7 @@ impl Output {
 		for problem in &rejected.problems {
 			let _ = writeln!(text, "  {}: {}", problem.path, printable_line(&problem.message));
 		}
+		text.push_str(&self.violations(&rejected.violations));
 		text
 	}
 

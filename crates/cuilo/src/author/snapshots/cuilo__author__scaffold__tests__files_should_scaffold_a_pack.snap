@@ -1,0 +1,124 @@
+---
+source: crates/cuilo/src/author/scaffold.rs
+expression: listing(&files(&sample()))
+---
+==> .gitignore <==
+/dist/
+
+==> README.md <==
+# acme-ui
+
+Cards for "Acme" apps.
+
+A pack for [cuilo](https://cuilo.dev). Its pieces:
+
+- `card`: a card with a title and content, for Svelte with TypeScript.
+
+## Try it
+
+In a Svelte project, with this folder next to it:
+
+```sh
+cuilo add acme-ui/card ProfileCard --from ../acme-ui
+```
+
+## Build and publish
+
+```sh
+cuilo pack build                # check the pack and write dist/acme-ui-<version>.tar.gz
+cuilo pack keygen               # once: a key to sign your builds
+cuilo pack build --sign pack    # build again, signed
+cuilo pack publish              # a GitHub Release with the tarball, its SHA-256 and its signature
+```
+
+Or let GitHub Actions do it with the workflow of `cuilo pack ci`: once the secrets `CUILO_PACK_KEY` and
+`CUILO_KEY_PASSWORD` are set, it builds, signs, attests and publishes each version tag you push.
+
+See [Publish a pack](https://cuilo.dev/packs/publish/).
+
+## License
+
+MIT OR Apache-2.0
+
+==> pack.toml <==
+#:schema https://cuilo.dev/schemas/v[version]/pack.schema.json
+schema_version = 1
+name = "acme-ui"
+version = "0.1.0"
+description = "Cards for \"Acme\" apps."
+kinds = ["ui", "mobile"]
+license = "MIT OR Apache-2.0"
+
+[permissions]
+write = ["src/lib/components/**"]
+
+[requires]
+
+==> pieces/card/files/svelte/example-card/example-card.svelte <==
+<script lang="ts">
+	import type { Snippet } from "svelte";
+
+	interface Props {
+		/** Shown at the top of the card. */
+		title: string;
+		children?: Snippet;
+	}
+
+	let { title, children }: Props = $props();
+</script>
+
+<article class="example-card">
+	<h2>{title}</h2>
+	{@render children?.()}
+</article>
+
+<style>
+	.example-card {
+		padding: 1rem;
+		border: 1px solid #e4e4e7;
+		border-radius: 0.75rem;
+	}
+</style>
+
+==> pieces/card/files/svelte/example-card/example-card.test.ts <==
+import { render } from "svelte/server";
+import { describe, expect, it } from "vitest";
+
+import ExampleCard from "./example-card.svelte";
+
+describe("ExampleCard", () => {
+	it("renders its title", () => {
+		const { body } = render(ExampleCard, { props: { title: "Hello" } });
+
+		expect(body).toContain("Hello");
+	});
+});
+
+==> pieces/card/files/svelte/example-card/index.ts <==
+export { default as ExampleCard } from "./example-card.svelte";
+
+==> pieces/card/piece.toml <==
+#:schema https://cuilo.dev/schemas/v[version]/piece.schema.json
+schema_version = 1
+name = "card"
+description = "A card with a title and content."
+target = "src/lib/components"
+
+[inputs.name]
+type = "string"
+description = "Component name, e.g. `profile-card`."
+example = "ExampleCard"
+
+[inputs.tests]
+type = "bool"
+description = "Add a test file; on by default when the project uses Vitest."
+prompt = "Add tests?"
+default_when = "stack.vitest"
+
+[[variants]]
+name = "svelte"
+when = { framework = "svelte", language = "typescript" }
+
+[[files]]
+path = "example-card/example-card.test.ts"
+when = "tests"

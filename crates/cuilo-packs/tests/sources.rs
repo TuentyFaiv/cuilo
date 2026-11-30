@@ -62,6 +62,7 @@ fn a_registry_item_should_install_and_update_through_the_engine() -> TestResult 
 
 	let plan = engine.plan(&PieceRequest {
 		pack: &first,
+		required: &[],
 		piece: "button",
 		inputs: &Values::new(),
 		variant: None,
@@ -79,6 +80,7 @@ fn a_registry_item_should_install_and_update_through_the_engine() -> TestResult 
 	engine.apply(engine.plan_update(
 		&UpdateRequest {
 			pack: &second,
+			required: &[],
 			granted: None,
 			on_conflict: OnConflict::Refuse,
 			force: false,
@@ -112,6 +114,8 @@ fn pinned_should_load_what_the_lockfile_records_and_report_the_rest() -> TestRes
 		source: Some(source.to_owned()),
 		digest,
 		signer: None,
+		attested: None,
+		requires: Vec::new(),
 	};
 	let lock = Lockfile {
 		packs: vec![

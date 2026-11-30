@@ -161,6 +161,14 @@ cuilo upgrade
 
 A copy that the install script made is replaced with the newest signed release. cuilo replaces the binary only when the release's `SHA256SUMS` carries a valid signature by the release key built into cuilo, and the binary matches its signed checksum. It never moves to an older version. A stable cuilo moves only to stable releases, and refuses a pre-release offered as the newest stable one. A pre-release cuilo follows the pre-release channel.
 
+The newest release comes from a file on `dl.cuilo.dev`: `latest` for stable releases, `latest-pre` with pre-releases. That file isn't signed, so cuilo checks it against GitHub's releases first. `latest` must name the release GitHub marks as latest, and `latest-pre` the highest version among GitHub's 10 newest releases that aren't drafts. When they disagree about a newer release, cuilo stays where it is and names both:
+
+```text
+cuilo stays at 2.0.0: dl.cuilo.dev/latest names 2.1.0, but GitHub's newest stable release is 2.0.5
+```
+
+When GitHub can't be reached, or refuses because its limit of 60 requests an hour without a token is used up, `cuilo upgrade` stops with an error. Try again later, or name the version with `--version`.
+
 For a copy that a package manager installed globally, `cuilo upgrade` runs that package manager, and prints the command first. It tells them apart by the folder the binary is in:
 
 | Installed with | `cuilo upgrade` runs                                                                                                             |
@@ -172,7 +180,9 @@ For a copy that a package manager installed globally, `cuilo upgrade` runs that 
 | Homebrew       | `brew upgrade tuentyfaiv/tap/cuilo`                                                                                              |
 | Cargo          | `cargo binstall cuilo --version <version> --disable-strategies quick-install,compile --no-confirm` when `cargo-binstall` is installed, else `cargo install cuilo --locked --version <version>` |
 
-The package manager runs in your cuilo cache folder, or your home folder when there is no cache folder, never in the folder you run `cuilo upgrade` from. A project's own config, such as `.yarnrc`, `.cargo/config.toml` or `rust-toolchain.toml`, cannot change what it does.
+Before it runs one, cuilo asks that package manager where it installs: `npm root -g`, `pnpm root -g`, `bun pm bin -g` (Bun keeps its packages in the `install/global` folder beside that one), `yarn global dir` or `brew --cellar`. For cargo, it takes `CARGO_INSTALL_ROOT`, else `CARGO_HOME`, else `~/.cargo`. When that folder doesn't hold the binary, the copy only looks global, such as a project's copy in a folder named `yarn/global`. Then `cuilo upgrade` says so on stderr and prints the command instead of running it: the project's command for a copy in `node_modules`, else the package manager's own. The question is asked only when a newer release would be installed, and stopped after 30 seconds.
+
+The package manager runs in your cuilo cache folder, or your home folder when there is no cache folder, never in the folder you run `cuilo upgrade` from, and so do these questions. A project's own config, such as `.yarnrc`, `.cargo/config.toml` or `rust-toolchain.toml`, cannot change what it does.
 
 When the package manager fails, so does `cuilo upgrade`, naming the command. A copy that none of them installed, such as one you copied by hand, cannot upgrade itself: reinstall it with the install script.
 
@@ -205,7 +215,7 @@ cuilo tells these copies apart by the folder the binary is in. A `node_modules` 
 
 ### Automatic updates
 
-When you use cuilo in a terminal, it looks for a new release at most once a day. The check runs in the background, so no command waits for it or fails because of it. What happens next depends on `updates` in your [user config](/reference/user-config/#updates), `config.toml` in your cuilo config folder:
+When you use cuilo in a terminal, it looks for a new release at most once a day, or an hour after a check that held an update back. The check runs in the background, so no command waits for it or fails because of it. What happens next depends on `updates` in your [user config](/reference/user-config/#updates), `config.toml` in your cuilo config folder:
 
 | `updates`        | What cuilo does                                                                                                                                                                                                                                                       |
 | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -220,6 +230,8 @@ updates = "notify"
 A project's copy gets a notice that names the project's command, and a one-off runner's copy never looks. See [copies cuilo does not upgrade](#copies-cuilo-does-not-upgrade).
 
 `CUILO_UPDATES` overrides the config, for example `CUILO_UPDATES=off cuilo status`. It takes `auto`, `notify` or `off` in any letter case, and an empty value counts as unset. cuilo ignores any other value, so the config applies, and warns about it at most once a day: ``CUILO_UPDATES=yes is not `auto`, `notify` or `off`; using the config's `auto`.``
+
+The check reads the channel file and one page of GitHub's releases, as [`cuilo upgrade`](#upgrade) does, so it stays far below GitHub's limit. When they disagree about a newer release, or GitHub can't be asked, nothing is installed, and cuilo says why at most once a day, for example `cuilo stays at 2.0.0: dl.cuilo.dev/latest names 2.1.0, but GitHub's newest stable release is 2.0.5.` The check tries again an hour later. A new release reaches GitHub before the channel file names it, so while GitHub only has a newer release than the channel file, cuilo says nothing until that has lasted a day. Once a check can't confirm a release, cuilo no longer announces the one an earlier check found.
 
 cuilo prints these lines on stderr, after the command's own output. It never checks or prints them with `--json`, when stderr is not a terminal, when `CI` is set, or for `cuilo mcp`, `cuilo completions` and `cuilo upgrade`. A failed check or update is noted in `update.json` in your cache folder and tried again the next day. Until then, a copy that could not update itself prints the notice, so you can run `cuilo upgrade` and see why. See [Environment variables](/reference/environment/).
 

@@ -3,15 +3,17 @@
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 
-use super::{Engine, EngineError, PieceRequest};
-use crate::model::{Digest, Input, Name, Permissions, RelPath, Stack, Values, or_list};
+use super::required::PackSet;
+use super::{Engine, EngineError, PieceRequest, regions};
+use crate::model::{Digest, Fact, Input, Name, Permissions, RelPath, Stack, Values, Variant, or_list};
 use crate::pack::{
 	Pack, Piece, RenderRequest, Rendered, RenderedFile, RenderedPatch, RenderedStep, own_targets, render, resolve_inputs,
-	target as render_target,
+	target as render_target, variant as render_variant,
 };
 use crate::patch::{Patch, PatchError, Patched};
 use crate::plan::{Draft, OnConflict, Plan, Rules, Validated};
-use crate::workspace::{FileRecord, Instance, Lockfile, PackRecord, PatchRecord, instance_id};
+use crate::policy::Namespaces;
+use crate::workspace::{FileRecord, Instance, Lockfile, PackRecord, PatchRecord, instance_id, module_builds};
 
 impl Engine {
 	/// Plans generating a piece, and the pieces it requires that the project lacks; nothing is written.
@@ -29,51 +31,48 @@ impl Engine {
 		let pack = request.pack;
 		let manifest = pack.manifest();
 		let lock = self.lockfile()?;
-		check_pinned(pack, &lock)?;
+		let packs = PackSet::new(pack, request.required, &lock)?;
+		packs.refuse_moving_used(&lock)?;
 
 		let main = pack.piece(request.piece).ok_or_else(|| EngineError::UnknownPiece {
 			pack: manifest.name.to_string(),
 			piece: request.piece.to_owned(),
 		})?;
 		let mut pieces = Vec::new();
-		collect_required(pack, main, &lock, &mut pieces);
-		pieces.push(main);
+		collect_required(&packs, pack, main, &lock, &mut pieces)?;
+		pieces.push((pack, main));
 
 		let stack = self.project()?.stack;
 		let verb = if adopt { "adopt" } else { "add" };
-		let mut plan = Plan::new(summary(verb, manifest.name.as_str(), &pieces));
+		let mut plan = Plan::new(summary(verb, &manifest.name, &pieces));
+		plan.govern(self.policy()?);
 		let mut added = Added {
 			adopt,
 			wire: request.wire && !adopt,
 			..Added::default()
 		};
-		for piece in &pieces {
+		for (owner, piece) in &pieces {
 			let is_main = std::ptr::eq(*piece, main);
 			let name = piece.manifest().name.as_str();
+			let requested = request
+				.variant
+				.filter(|variant| is_main || piece.manifest().variants.iter().any(|v| v.name.as_str() == *variant));
+			let variant = render_variant(piece, &stack, requested)?.map(|variant| &variant.name);
 			let given = if is_main {
 				request.inputs.clone()
 			} else {
-				shared_inputs(piece, request.inputs)
+				shared_inputs(piece, request.inputs, variant)
 			};
-			let values = self.values(name, piece, Some(&given), &stack)?;
-			let variant = request
-				.variant
-				.filter(|variant| is_main || piece.manifest().variants.iter().any(|v| v.name.as_str() == *variant));
+			let values = self.values(name, piece, Some(&given), &stack, variant)?;
 			let target = if is_main { request.target } else { None };
-			self.add_piece(&mut plan, &mut added, pack, piece, &values, variant, target, &stack)?;
+			let variant = variant.map(Name::as_str);
+			self.add_piece(&mut plan, &mut added, owner, piece, &values, variant, target, &stack)?;
 		}
 		self.add_patches(&mut plan, &mut added)?;
 		for instance in added.instances {
 			plan.record(instance);
 		}
-		finish(
-			plan,
-			&self.workspace,
-			pack,
-			request.granted,
-			request.force,
-			OnConflict::Refuse,
-		)
+		self.finish(plan, &packs, &lock, request.granted, request.force, OnConflict::Refuse)
 	}
 
 	/// Renders a new `piece` into `plan`; its patches and steps wait in `added` until every piece is rendered.
@@ -95,6 +94,7 @@ impl Engine {
 			stack,
 			variant,
 			target: target.or_else(|| self.config.paths.get(piece.manifest().name.as_str())),
+			locale: self.locale.as_ref(),
 		};
 		let found = if request.target.is_none() {
 			self.found_target(&request)?
@@ -118,6 +118,7 @@ impl Engine {
 		self.adapt_files(stack, &mut files, Some(plan));
 		self.format_files(stack, &mut files, Some(plan));
 		for dependency in dependencies {
+			plan.imported_by(&dependency, &pack.manifest().name);
 			plan.depend(dependency);
 		}
 		let mut instance = instance(pack, piece, variant, target, stack.clone(), values.clone());
@@ -126,6 +127,9 @@ impl Engine {
 		} else {
 			add_files(plan, files)?
 		};
+		for file in &instance.files {
+			plan.written_by(&file.path, &instance.pack);
+		}
 		let aimed = self.aim(&patches, &[])?;
 		if !aimed.missing.is_empty() {
 			return Err(EngineError::PatchTarget(aimed.missing));
@@ -145,36 +149,64 @@ impl Engine {
 		Ok(())
 	}
 
-	/// The first of the piece's own folders for `request` that the project has, when it lists alternatives;
-	/// `None` leaves the choice to the render, which takes the first.
+	/// The first of the piece's own folders for `request` that the project has, when it lists alternatives, or
+	/// before it the first whose Gradle module applies a plugin of the variant's framework; `None` leaves the choice
+	/// to the render, which takes the first.
 	fn found_target(&self, request: &RenderRequest<'_>) -> Result<Option<RelPath>, EngineError> {
-		let alternatives = own_targets(request)?;
+		let (variant, alternatives) = own_targets(request)?;
 		if alternatives.len() < 2 {
 			return Ok(None);
 		}
+		let mut folders = Vec::new();
 		for folder in alternatives.into_iter().flatten() {
 			if self.workspace.is_dir(&folder)? {
-				return Ok(Some(folder));
+				folders.push(folder);
 			}
 		}
-		Ok(None)
+		if let Some(framework) = variant.and_then(|variant| variant.when.get(&Fact::Framework)) {
+			for folder in &folders {
+				if module_builds(&self.workspace, folder, framework)? {
+					return Ok(Some(folder.clone()));
+				}
+			}
+		}
+		Ok(folders.into_iter().next())
 	}
 
+	/// The variant [`Engine::plan`] uses for `piece`: `requested`, else the first whose facts the project has;
+	/// `None` for a piece without variants. Only the inputs that apply to it, as
+	/// [`PieceManifest::inputs_for`](crate::model::PieceManifest::inputs_for) lists them, take values.
+	pub fn variant<'p>(&self, piece: &'p Piece, requested: Option<&str>) -> Result<Option<&'p Variant>, EngineError> {
+		Ok(render_variant(piece, &self.project()?.stack, requested)?)
+	}
+
+	/// The values of `piece`'s inputs for `variant`: `given`, else the project config's defaults for the piece
+	/// `name`, else the piece's own; config defaults of other variants' inputs are left out.
 	pub(super) fn values(
 		&self,
 		name: &str,
 		piece: &Piece,
 		given: Option<&Values>,
 		stack: &Stack,
+		variant: Option<&Name>,
 	) -> Result<Values, EngineError> {
-		let mut values = self.config.defaults.get(name).cloned().unwrap_or_default();
+		let inputs = &piece.manifest().inputs;
+		let mut values: Values = self
+			.config
+			.defaults
+			.get(name)
+			.into_iter()
+			.flatten()
+			.filter(|(input, _)| inputs.get(*input).is_none_or(|input| input.applies_to(variant)))
+			.map(|(name, value)| (name.clone(), value.clone()))
+			.collect();
 		values.extend(
 			given
 				.into_iter()
 				.flatten()
 				.map(|(name, value)| (name.clone(), value.clone())),
 		);
-		Ok(resolve_inputs(&piece.manifest().inputs, &values, stack)?)
+		Ok(resolve_inputs(inputs, &values, stack, variant)?)
 	}
 
 	/// Applies every patch, grouped by file, then the patches of each wiring step all or none when `added.wire`,
@@ -191,11 +223,12 @@ impl Engine {
 				.workspace
 				.read(file)?
 				.ok_or_else(|| EngineError::PatchTarget(vec![file.clone()]))?;
-			let mut edited = Edited::new(before);
+			let mut edited = self.edited(file, before)?;
 			for (index, patch) in file_patches {
 				let mut patch = patch.clone();
+				plan.written_by(file, &added.instances[index].pack);
 				self.adapt_patch(&added.instances[index].stack, &mut patch, plan);
-				let record = self.patch(plan, &mut edited.text, &patch)?;
+				let record = self.patch(plan, &mut edited, &patch)?;
 				added.instances[index].patches.push(record);
 			}
 			texts.insert(file.clone(), edited);
@@ -220,6 +253,7 @@ impl Engine {
 			}
 			let mut aimed = self.aim(&step.patches, &[])?;
 			for patch in &mut aimed.patches {
+				plan.written_by(patch.file(), &added.instances[index].pack);
 				self.adapt_patch(&added.instances[index].stack, patch, plan);
 			}
 			match self.wire(&mut texts, &aimed)? {
@@ -242,6 +276,7 @@ impl Engine {
 			}
 		}
 		for (file, edited) in texts {
+			plan.patched(&file);
 			plan.modify(file, edited.before, edited.text.into_bytes());
 		}
 		Ok(())
@@ -261,13 +296,13 @@ impl Engine {
 				Entry::Vacant(entry) => match texts.get(file) {
 					Some(edited) => entry.insert(edited.clone()),
 					None => match self.workspace.read(file)? {
-						Some(before) => entry.insert(Edited::new(before)),
+						Some(before) => entry.insert(self.edited(file, before)?),
 						None => return Ok(Wiring::skipped(file, "the file does not exist")),
 					},
 				},
 			};
-			match self.region(&mut edited.text, patch) {
-				Ok(region) => regions.push((record(patch, &region), region)),
+			match self.region(edited, patch) {
+				Ok(region) => regions.push(region),
 				Err(error) => return Ok(Wiring::skipped(file, &unwired(&error))),
 			}
 		}
@@ -342,31 +377,66 @@ impl Engine {
 		Ok(records)
 	}
 
-	/// Applies `patch` to `text` and returns the record of the region it owns.
+	/// Applies `patch` to `edited` and returns the record of its region.
 	pub(super) fn patch(
 		&self,
 		plan: &mut Plan<Draft>,
-		text: &mut String,
+		edited: &mut Edited,
 		patch: &Patch,
 	) -> Result<PatchRecord, EngineError> {
-		let inserted = self.region(text, patch).map_err(|source| EngineError::Patch {
+		let kept = self.patchers.kept(&edited.text, patch);
+		if !kept.is_empty() {
+			let names: Vec<String> = kept.iter().map(|name| format!("`{name}`")).collect();
+			plan.note(
+				patch.file().clone(),
+				format!("already sets {}, so cuilo kept the values there", names.join(", ")),
+			);
+		}
+		let (record, region) = self.region(edited, patch).map_err(|source| EngineError::Patch {
 			file: patch.file().clone(),
 			source,
 		})?;
-		let record = record(patch, &inserted);
-		plan.keep(inserted.into_bytes());
+		plan.keep(region.into_bytes());
 		Ok(record)
 	}
 
-	/// Applies `patch` to `text` and returns the region it now owns.
-	fn region(&self, text: &mut String, patch: &Patch) -> Result<String, PatchError> {
-		Ok(match self.patchers.apply(text, patch)? {
+	/// Applies `patch` to `edited` and returns the record of its region, with the region: the text it inserted and
+	/// where, or the text the file already had, which the piece relies on without owning it.
+	fn region(&self, edited: &mut Edited, patch: &Patch) -> Result<(PatchRecord, String), PatchError> {
+		let (inserted, region) = match self.patchers.apply(&edited.text, patch)? {
 			Patched::Changed { text: next, inserted } => {
-				*text = next;
-				inserted
+				let known = regions::known(edited.regions.iter().map(String::as_str));
+				let at = match regions::inserted_at(&edited.text, &next, &inserted) {
+					Some(start) => regions::location(&next, start, start + inserted.len(), &known),
+					None => regions::location(&next, 0, 0, &known),
+				};
+				edited.text = next;
+				edited.regions.push(inserted.clone());
+				(Some(at), inserted)
 			}
-			Patched::AlreadyApplied { inserted } => inserted,
-		})
+			Patched::AlreadyApplied { inserted } => (None, inserted),
+		};
+		let record = PatchRecord {
+			file: patch.file().clone(),
+			region: Digest::of(region.as_bytes()),
+			inserted,
+		};
+		Ok((record, region))
+	}
+
+	/// `file`, which holds `before`, ready to patch, knowing the regions `cuilo.lock` records there.
+	pub(super) fn edited(&self, file: &RelPath, before: Vec<u8>) -> Result<Edited, EngineError> {
+		let lock = self.lockfile()?;
+		let mut regions = Vec::new();
+		for record in lock
+			.instances
+			.iter()
+			.flat_map(|instance| &instance.patches)
+			.filter(|record| record.file == *file && record.inserted.is_some())
+		{
+			regions.extend(self.cached_text(&record.region)?);
+		}
+		Ok(Edited::new(before, regions))
 	}
 }
 
@@ -389,13 +459,16 @@ pub(super) struct Edited {
 	pub before: Vec<u8>,
 	/// Text with the patches applied so far.
 	pub text: String,
+	/// The regions patches inserted into the file, as `cuilo.lock` records them and this plan adds them, which a
+	/// region's location skips.
+	pub regions: Vec<String>,
 }
 
 impl Edited {
-	/// A file not patched yet.
-	pub fn new(before: Vec<u8>) -> Self {
+	/// A file not patched yet, with `regions` already in it.
+	pub fn new(before: Vec<u8>, regions: Vec<String>) -> Self {
 		let text = String::from_utf8_lossy(&before).into_owned();
-		Self { before, text }
+		Self { before, text, regions }
 	}
 }
 
@@ -441,13 +514,6 @@ fn unwired(error: &PatchError) -> String {
 	}
 }
 
-fn record(patch: &Patch, region: &str) -> PatchRecord {
-	PatchRecord {
-		file: patch.file().clone(),
-		inserted: Digest::of(region.as_bytes()),
-	}
-}
-
 /// New instances and their patches and steps, applied once every piece is rendered.
 #[derive(Debug, Default)]
 pub(super) struct Added {
@@ -474,8 +540,8 @@ pub(super) struct PendingStep {
 	pub at_default_target: bool,
 }
 
-/// Refuses a pack whose files differ from those the lockfile pinned for the same version, or that is
-/// not signed by the key that signed the pinned version.
+/// Refuses a pack whose files differ from those the lockfile pinned for the same version, that is not signed by the
+/// key that signed the pinned version, or that lacks an attestation from the repository that attested it.
 pub(super) fn check_pinned(pack: &Pack, lock: &Lockfile) -> Result<(), EngineError> {
 	let manifest = pack.manifest();
 	match lock.pack(&manifest.name) {
@@ -492,27 +558,97 @@ pub(super) fn check_pinned(pack: &Pack, lock: &Lockfile) -> Result<(), EngineErr
 			expected: expected.clone(),
 			actual: pack.signer().map(str::to_owned),
 		}),
+		Some(PackRecord {
+			attested: Some(expected),
+			..
+		}) if !pack
+			.attested()
+			.is_some_and(|actual| actual.eq_ignore_ascii_case(expected)) =>
+		{
+			Err(EngineError::AttestationChanged {
+				name: manifest.name.clone(),
+				expected: expected.clone(),
+				actual: pack.attested().map(str::to_owned),
+			})
+		}
 		_ => Ok(()),
 	}
 }
 
-/// Records `pack` and validates `plan` against the permissions it declares and the user granted.
-pub(super) fn finish(
+impl Engine {
+	/// Records the packs of `packs`, notes the ones `cuilo.lock` drops because nothing needs them any more, checks
+	/// every pack against the team policy, and validates `plan` against the permissions each pack declares, the user
+	/// granted the plan's own, and the policy.
+	pub(super) fn finish(
+		&self,
+		plan: Plan<Draft>,
+		packs: &PackSet<'_>,
+		lock: &Lockfile,
+		granted: Option<&Permissions>,
+		force: bool,
+		on_conflict: OnConflict,
+	) -> Result<Plan<Validated>, EngineError> {
+		let mut plan = plan;
+		let namespaces = Namespaces::of(&self.config);
+		for pack in packs.reached() {
+			let violations = plan.policy().check_pack(pack, &namespaces);
+			plan.violate(violations);
+		}
+		finish(plan, &self.workspace, packs, lock, granted, force, on_conflict)
+	}
+}
+
+/// Records the packs of `packs`, notes the ones `cuilo.lock` drops because nothing needs them any more, and
+/// validates `plan` against the permissions each pack declares and the user granted the plan's own.
+fn finish(
 	mut plan: Plan<Draft>,
 	workspace: &crate::workspace::Workspace,
-	pack: &Pack,
+	packs: &PackSet<'_>,
+	lock: &Lockfile,
 	granted: Option<&Permissions>,
 	force: bool,
 	on_conflict: OnConflict,
 ) -> Result<Plan<Validated>, EngineError> {
-	let manifest = pack.manifest();
-	plan.record_pack(PackRecord {
-		name: manifest.name.clone(),
-		version: manifest.version.clone(),
-		source: pack.source().map(str::to_owned),
-		digest: pack.digest(),
-		signer: pack.signer().map(str::to_owned),
-	});
+	let manifest = packs.root().manifest();
+	super::packages::keep_missing(&mut plan, workspace)?;
+	let records = packs.records();
+	for record in records.iter().skip(1) {
+		if lock
+			.pack(&record.name)
+			.is_some_and(|locked| locked.version == record.version)
+		{
+			continue;
+		}
+		let by: Vec<String> = records
+			.iter()
+			.flat_map(|by| {
+				by.requires
+					.iter()
+					.filter(|required| required.name == record.name)
+					.map(move |required| format!("`{} {}` ({})", by.name, by.version, required.range))
+			})
+			.collect();
+		plan.note(
+			Lockfile::path(),
+			format!(
+				"pins `{}` {} from `{}`, which {} requires",
+				record.name,
+				record.version,
+				record.source.as_deref().unwrap_or_default(),
+				by.join(" and ")
+			),
+		);
+	}
+	for record in records {
+		plan.record_pack(record);
+	}
+	plan.draws_on(&manifest.name, packs.permissions());
+	for name in plan.dropped_packs(lock) {
+		plan.note(
+			Lockfile::path(),
+			format!("no pack requires `{name}` any more and the project has no pieces from it, so cuilo.lock drops it"),
+		);
+	}
 	let declared = &manifest.permissions;
 	let rules = Rules {
 		declared,
@@ -523,37 +659,80 @@ pub(super) fn finish(
 	Ok(plan.validate(workspace, &rules)?)
 }
 
-/// The inputs given to the main piece that a required `piece` also declares, such as `tests` or a
-/// module path; inputs that name the main piece's own thing, like `name`, are not passed on.
-fn shared_inputs(piece: &Piece, given: &Values) -> Values {
+/// The inputs given to the main piece that a required `piece` also declares for its `variant`, such as `tests`
+/// or a module path; inputs that name the main piece's own thing, like `name`, are not passed on.
+fn shared_inputs(piece: &Piece, given: &Values, variant: Option<&Name>) -> Values {
 	given
 		.iter()
 		.filter(|(name, _)| match piece.manifest().inputs.get(*name) {
 			Some(Input::String { example: Some(_), .. }) | None => false,
-			Some(_) => true,
+			Some(input) => input.applies_to(variant),
 		})
 		.map(|(name, value)| (name.clone(), value.clone()))
 		.collect()
 }
 
-/// Adds the pieces `piece` requires, deepest first, skipping those the project or the list already has.
-pub(super) fn collect_required<'a>(pack: &'a Pack, piece: &'a Piece, lock: &Lockfile, pieces: &mut Vec<&'a Piece>) {
-	for name in &piece.manifest().requires {
-		let Some(required) = pack.piece(name.as_str()) else {
-			continue;
+/// A piece and the pack it comes from.
+pub(super) type Sourced<'a> = (&'a Pack, &'a Piece);
+
+/// Adds the pieces `piece` of `pack` requires, from `pack` or the packs of `packs`, deepest first, skipping those
+/// the project or the list already has.
+pub(super) fn collect_required<'a>(
+	packs: &PackSet<'a>,
+	pack: &'a Pack,
+	piece: &'a Piece,
+	lock: &Lockfile,
+	pieces: &mut Vec<Sourced<'a>>,
+) -> Result<(), EngineError> {
+	for required in &piece.manifest().requires {
+		let owner = match required.pack() {
+			None => pack,
+			Some(reference) => packs.get(reference).ok_or_else(|| {
+				EngineError::Unresolved(Box::new(super::Required {
+					by: format!("{} {}", pack.manifest().name, pack.manifest().version),
+					pack: reference.clone(),
+					range: pack.manifest().requires.get(reference).cloned().unwrap_or_default(),
+				}))
+			})?,
 		};
-		let listed = pieces.iter().any(|listed| listed.manifest().name == *name);
-		if !listed && !lock.has_piece(&pack.manifest().name, name) {
-			collect_required(pack, required, lock, pieces);
-			if !pieces.iter().any(|listed| listed.manifest().name == *name) {
-				pieces.push(required);
+		let name = required.piece();
+		let found = owner
+			.piece(name.as_str())
+			.ok_or_else(|| EngineError::MissingRequiredPiece {
+				piece: format!("{}/{}", pack.manifest().name, piece.manifest().name),
+				required: required.to_string(),
+				pack: format!("{} {}", owner.manifest().name, owner.manifest().version),
+				missing: name.clone(),
+			})?;
+		let listed = |pieces: &[Sourced<'a>]| {
+			pieces
+				.iter()
+				.any(|(listed, piece)| listed.manifest().name == owner.manifest().name && piece.manifest().name == *name)
+		};
+		if !listed(pieces) && !lock.has_piece(&owner.manifest().name, name) {
+			collect_required(packs, owner, found, lock, pieces)?;
+			if !listed(pieces) {
+				pieces.push((owner, found));
 			}
 		}
 	}
+	Ok(())
 }
 
-fn summary(verb: &str, pack: &str, pieces: &[&Piece]) -> String {
-	let names: Vec<&str> = pieces.iter().map(|piece| piece.manifest().name.as_str()).collect();
+/// What a plan adds, e.g. `add app/card (with theme, acme-base/button)`: required pieces of other packs name
+/// their pack.
+fn summary(verb: &str, pack: &Name, pieces: &[Sourced<'_>]) -> String {
+	let names: Vec<String> = pieces
+		.iter()
+		.map(|(owner, piece)| {
+			let piece = &piece.manifest().name;
+			if owner.manifest().name == *pack {
+				piece.to_string()
+			} else {
+				format!("{}/{piece}", owner.manifest().name)
+			}
+		})
+		.collect();
 	match names.split_last() {
 		Some((main, [])) => format!("{verb} {pack}/{main}"),
 		Some((main, required)) => format!("{verb} {pack}/{main} (with {})", required.join(", ")),

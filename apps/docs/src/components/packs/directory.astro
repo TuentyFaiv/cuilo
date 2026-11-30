@@ -1,8 +1,11 @@
 ---
+import { DIRECTORY_REPOSITORY } from "@cuilo/sdk";
+
 import type { Kind, Trust } from "../../packs";
 
 import "../../styles/directory.css";
 
+import { DIRECTORY } from "../../directory";
 import { localized, ui } from "../../i18n/ui";
 import {
 	describe,
@@ -55,10 +58,10 @@ const rows = PACKS.map((pack) => {
 		stacks,
 		trust,
 		kinds: packKinds(pack),
-		href: localized(locale, `/directory/${pack.name}/`),
+		href: localized(locale, `/directory/${pack.id}/`),
 		command: installCommand(pack),
 		copyLabel: isBuiltIn(pack) ? t.directoryCopyAdd : t.directoryCopyPackAdd,
-		search: [pack.name, description, pack.description, ...pack.pieces.map((piece) => piece.name), ...stacks]
+		search: [pack.id, description, pack.description, ...pack.pieces.map((piece) => piece.name), ...stacks]
 			.join(" ")
 			.toLowerCase(),
 	};
@@ -109,6 +112,14 @@ const groups = [
 		})),
 	},
 ];
+/** The directory commit the community packs come from, shortened, with its link; none for the empty snapshot. */
+const commitLength = 7;
+const commit = DIRECTORY.commit && {
+	short: DIRECTORY.commit.slice(0, commitLength),
+	href: `https://github.com/${DIRECTORY_REPOSITORY}/tree/${DIRECTORY.commit}`,
+};
+const [communityBefore = "", communityBetween = "", communityAfter = ""] =
+	t.directoryCommunity.split(/\{repository\}|\{commit\}/);
 const sorts = [
 	{ value: "name", label: t.directorySortName },
 	{ value: "pieces", label: t.directorySortPieces },
@@ -227,7 +238,7 @@ const sorts = [
 						<div class="info">
 							<p class="title">
 								<a href={row.href} class="name">
-									{row.pack.name}
+									{row.pack.id}
 								</a>
 								<span class:list={["cu-tier", `cu-tier--${row.trust}`]}>
 									<LucideIcon name={TRUST_ICONS[row.trust]} size={iconSize.tier} />
@@ -265,7 +276,22 @@ const sorts = [
 			</div>
 			<p class="community">
 				<LucideIcon name="info" size={iconSize.note} />
-				{t.directoryCommunity}
+				<span>
+					{commit ? (
+						<>
+							{communityBefore}
+							<a href={`https://github.com/${DIRECTORY_REPOSITORY}`}>{DIRECTORY_REPOSITORY}</a>
+							{communityBetween}
+							<a href={commit.href}>
+								<code>{commit.short}</code>
+							</a>
+							{communityAfter}
+						</>
+					) : (
+						t.directoryCommunityEmpty
+					)}{" "}
+					<a href={localized(locale, "/packs/directory/")}>{t.directoryListYours}</a>
+				</span>
 			</p>
 			<p class="sr-only" role="status" data-copy-status></p>
 		</section>

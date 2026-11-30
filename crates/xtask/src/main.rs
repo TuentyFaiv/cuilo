@@ -2,6 +2,7 @@
 
 mod docs;
 mod release;
+mod revocations;
 mod verify;
 
 use std::env;
@@ -20,8 +21,9 @@ Tasks:
   js      Check JS/JSON formatting and lints with Biome (requires bun)
   ci      Run fmt, lint, doc, test, deny and js in order
   schema  Regenerate the JSON Schemas in schemas/
-  docs    Regenerate the docs site's CLI and schema reference and pack data;
-          with --check, fail if they differ from the code instead
+  docs    Regenerate the docs site's CLI and schema reference, its published
+          JSON Schemas and pack data; with --check, fail if they differ from
+          the code instead
   verify-packs [options]
           Add every official piece, in each variant, to its stack's fixture and
           run that ecosystem's checks and tests; `verify-packs --help` lists
@@ -35,7 +37,12 @@ Release tasks:
   channels <latest> <pre>   Print the channel files this version moves forward, given the
                             versions they name now (empty for none)
   npm <binaries> <out>      Write the npm packages from the release binaries
-  formula <SHA256SUMS>      Print the Homebrew formula for this version";
+  formula <SHA256SUMS>      Print the Homebrew formula for this version
+  revocation-comment <list> [<published>]
+                            Print the trusted comment that signs the revocation list today, after reading
+                            it as cuilo does and refusing it if it goes back from the published list
+  revocation-newest <list> <published>
+                            Print the path of whichever revocation list the other does not go back from";
 
 /// Repository task made of one or more commands.
 #[derive(Clone, Copy, Debug)]
@@ -215,6 +222,18 @@ fn release_task(name: &str, args: &[String]) -> Option<Result<(), String>> {
 			for dir in release::npm(&binaries, &path(1)?)? {
 				println!("{}", dir.display());
 			}
+			Ok(())
+		}),
+		"revocation-comment" => path(0).and_then(|list| {
+			let published = args.get(1).map(std::path::PathBuf::from);
+			println!(
+				"{}",
+				revocations::comment(&list, published.as_deref(), cuilo_packs::revocations::Day::today())?
+			);
+			Ok(())
+		}),
+		"revocation-newest" => path(0).and_then(|list| {
+			println!("{}", revocations::newest(&list, &path(1)?)?.display());
 			Ok(())
 		}),
 		"formula" => path(0).and_then(|sums| {

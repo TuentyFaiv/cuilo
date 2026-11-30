@@ -192,6 +192,115 @@
         "needs": [
           "database"
         ],
+        "steps": [
+          {
+            "text": "Set `DATABASE_URL` to your PostgreSQL connection string.",
+            "translations": {
+              "es-mx": {
+                "text": "Define `DATABASE_URL` con la cadena de conexión de tu PostgreSQL."
+              }
+            },
+            "variants": [
+              "hono-drizzle",
+              "hono-prisma",
+              "express-drizzle",
+              "express-prisma",
+              "axum",
+              "chi",
+              "echo",
+              "echo-v5"
+            ],
+            "wires": false
+          },
+          {
+            "text": "Set `DATABASE_URL` to an async SQLAlchemy URL, e.g. one that starts with `postgresql+asyncpg://`, and add its driver, such as `asyncpg`.",
+            "translations": {
+              "es-mx": {
+                "text": "Define `DATABASE_URL` con una URL asíncrona de SQLAlchemy, p. ej. una que empiece con `postgresql+asyncpg://`, y agrega su driver, como `asyncpg`."
+              }
+            },
+            "variants": [
+              "fastapi"
+            ],
+            "wires": false
+          },
+          {
+            "text": "Point drizzle-kit at your tables in `drizzle.config.ts` with `export default defineConfig({ dialect: \"postgresql\", schema: \"./src/**/*.table.ts\", dbCredentials: { url: process.env.DATABASE_URL! } })`, importing `defineConfig` from `drizzle-kit`.",
+            "translations": {
+              "es-mx": {
+                "text": "Indícale a drizzle-kit dónde están tus tablas en `drizzle.config.ts` con `export default defineConfig({ dialect: \"postgresql\", schema: \"./src/**/*.table.ts\", dbCredentials: { url: process.env.DATABASE_URL! } })`, importando `defineConfig` de `drizzle-kit`."
+              }
+            },
+            "variants": [
+              "hono-drizzle",
+              "express-drizzle"
+            ],
+            "wires": false
+          },
+          {
+            "text": "Generate the client where `src/shared/database.ts` imports it, with `provider = \"prisma-client\"` and `output = \"../src/generated/prisma\"` in the generator of `prisma/schema.prisma`, as `prisma init` writes it, then run `prisma generate`.",
+            "translations": {
+              "es-mx": {
+                "text": "Genera el cliente donde lo importa `src/shared/database.ts`, con `provider = \"prisma-client\"` y `output = \"../src/generated/prisma\"` en el generador de `prisma/schema.prisma`, como lo escribe `prisma init`, y luego corre `prisma generate`."
+              }
+            },
+            "variants": [
+              "hono-prisma",
+              "express-prisma"
+            ],
+            "wires": false
+          },
+          {
+            "text": "Declare the module with `mod database;` in `src/main.rs`.",
+            "translations": {
+              "es-mx": {
+                "text": "Declara el módulo con `mod database;` en `src/main.rs`."
+              }
+            },
+            "variants": [
+              "axum"
+            ],
+            "wires": true
+          },
+          {
+            "text": "Enable the sqlx features the code uses with `cargo add sqlx --features runtime-tokio,tls-rustls,postgres,uuid,chrono`.",
+            "translations": {
+              "es-mx": {
+                "text": "Activa las features de sqlx que usa el código con `cargo add sqlx --features runtime-tokio,tls-rustls,postgres,uuid,chrono`."
+              }
+            },
+            "variants": [
+              "axum"
+            ],
+            "wires": false
+          },
+          {
+            "text": "Connect in `main` with `database::connect().await` and give the `PgPool` to your repositories.",
+            "translations": {
+              "es-mx": {
+                "text": "Conéctate en `main` con `database::connect().await` y pásales el `PgPool` a tus repositorios."
+              }
+            },
+            "variants": [
+              "axum"
+            ],
+            "wires": false
+          },
+          {
+            "text": "Open the connection in `main` with `db, err := database.Open()` from your module's `internal/database` package, and give `db` to your repositories.",
+            "translations": {
+              "es-mx": {
+                "text": "Abre la conexión en `main` con `db, err := database.Open()`, del paquete `internal/database` de tu módulo, y pásales `db` a tus repositorios."
+              }
+            },
+            "variants": [
+              "chi",
+              "echo",
+              "echo-v5"
+            ],
+            "wires": false
+          }
+        ],
         "target": "src/shared",
         "translations": {
           "es-mx": {
@@ -230,7 +339,7 @@
               "hono",
               "express"
             ],
-            "version": "^4.0"
+            "version": "^5.1"
           },
           {
             "dev": null,
@@ -346,6 +455,7 @@
         "inputs": [
           {
             "default": null,
+            "derived": null,
             "description": "Add tests; on by default when the project can run them.",
             "example": null,
             "name": "tests",
@@ -355,12 +465,76 @@
                 "description": "Agrega pruebas; se activa por defecto cuando el proyecto puede correrlas."
               }
             },
-            "type": "bool"
+            "type": "bool",
+            "variants": []
           }
         ],
         "kind": "piece",
         "name": "error",
         "needs": [],
+        "steps": [
+          {
+            "text": "Register the error handler in the file that creates your Hono app, with `app.onError(errorHandler)`.",
+            "translations": {
+              "es-mx": {
+                "text": "Registra el manejador de errores en el archivo que crea tu app de Hono, con `app.onError(errorHandler)`."
+              }
+            },
+            "variants": [
+              "hono"
+            ],
+            "wires": true
+          },
+          {
+            "text": "Register the error handler after all your routes with `app.use(errorHandler)`.",
+            "translations": {
+              "es-mx": {
+                "text": "Registra el manejador de errores después de todas tus rutas con `app.use(errorHandler)`."
+              }
+            },
+            "variants": [
+              "express"
+            ],
+            "wires": false
+          },
+          {
+            "text": "Declare the module with `mod error;` in `src/main.rs`.",
+            "translations": {
+              "es-mx": {
+                "text": "Declara el módulo con `mod error;` en `src/main.rs`."
+              }
+            },
+            "variants": [
+              "axum"
+            ],
+            "wires": true
+          },
+          {
+            "text": "Register the error handlers in `app/main.py` with `register_error_handlers(app)`, imported from `app.errors`.",
+            "translations": {
+              "es-mx": {
+                "text": "Registra los manejadores de errores en `app/main.py` con `register_error_handlers(app)`, importado de `app.errors`."
+              }
+            },
+            "variants": [
+              "fastapi"
+            ],
+            "wires": true
+          },
+          {
+            "text": "Send errors as problem details with `e.HTTPErrorHandler = apperror.Handler`.",
+            "translations": {
+              "es-mx": {
+                "text": "Envía los errores con formato problem details con `e.HTTPErrorHandler = apperror.Handler`."
+              }
+            },
+            "variants": [
+              "echo",
+              "echo-v5"
+            ],
+            "wires": false
+          }
+        ],
         "target": "src/shared",
         "translations": {
           "es-mx": {
@@ -387,7 +561,7 @@
               "hono",
               "express"
             ],
-            "version": "^4.0"
+            "version": "^5.1"
           },
           {
             "dev": null,
@@ -494,6 +668,7 @@
         "inputs": [
           {
             "default": null,
+            "derived": null,
             "description": "Header name without `x-`, e.g. `request-id` or `correlation-id`.",
             "example": "RequestId",
             "name": "name",
@@ -503,10 +678,12 @@
                 "description": "Nombre del encabezado sin `x-`, p. ej. `request-id` o `correlation-id`."
               }
             },
-            "type": "string"
+            "type": "string",
+            "variants": []
           },
           {
             "default": null,
+            "derived": null,
             "description": "Add tests; on by default when the project can run them.",
             "example": null,
             "name": "tests",
@@ -516,12 +693,88 @@
                 "description": "Agrega pruebas; se activa por defecto cuando el proyecto puede correrlas."
               }
             },
-            "type": "bool"
+            "type": "bool",
+            "variants": []
           }
         ],
         "kind": "piece",
         "name": "middleware",
         "needs": [],
+        "steps": [
+          {
+            "text": "Register the middleware in the file that creates your Hono app, before your routes, with `app.use(requestId)`.",
+            "translations": {
+              "es-mx": {
+                "text": "Registra el middleware en el archivo que crea tu app de Hono, antes de tus rutas, con `app.use(requestId)`."
+              }
+            },
+            "variants": [
+              "hono"
+            ],
+            "wires": true
+          },
+          {
+            "text": "Register the middleware before your routes with `app.use(requestId)`.",
+            "translations": {
+              "es-mx": {
+                "text": "Registra el middleware antes de tus rutas con `app.use(requestId)`."
+              }
+            },
+            "variants": [
+              "express"
+            ],
+            "wires": false
+          },
+          {
+            "text": "Declare the module with `pub mod request_id;` in `src/middleware/mod.rs` and `mod middleware;` in `src/main.rs`, then add it to your router with `.layer(axum::middleware::from_fn(middleware::request_id::request_id))`.",
+            "translations": {
+              "es-mx": {
+                "text": "Declara el módulo con `pub mod request_id;` en `src/middleware/mod.rs` y `mod middleware;` en `src/main.rs`, y luego agrégalo a tu router con `.layer(axum::middleware::from_fn(middleware::request_id::request_id))`."
+              }
+            },
+            "variants": [
+              "axum"
+            ],
+            "wires": false
+          },
+          {
+            "text": "Add the middleware in `app/main.py` with `app.add_middleware(RequestIdMiddleware)`, imported from `app.middleware.request_id`.",
+            "translations": {
+              "es-mx": {
+                "text": "Agrega el middleware en `app/main.py` con `app.add_middleware(RequestIdMiddleware)`, importado de `app.middleware.request_id`."
+              }
+            },
+            "variants": [
+              "fastapi"
+            ],
+            "wires": true
+          },
+          {
+            "text": "Add the middleware to your router with `r.Use(middleware.RequestId)`.",
+            "translations": {
+              "es-mx": {
+                "text": "Agrega el middleware a tu router con `r.Use(middleware.RequestId)`."
+              }
+            },
+            "variants": [
+              "chi"
+            ],
+            "wires": false
+          },
+          {
+            "text": "Add the middleware with `e.Use(middleware.RequestId())`.",
+            "translations": {
+              "es-mx": {
+                "text": "Agrega el middleware con `e.Use(middleware.RequestId())`."
+              }
+            },
+            "variants": [
+              "echo",
+              "echo-v5"
+            ],
+            "wires": false
+          }
+        ],
         "target": "src/shared/middleware",
         "translations": {
           "es-mx": {
@@ -558,7 +811,7 @@
               "hono",
               "express"
             ],
-            "version": "^4.0"
+            "version": "^5.1"
           },
           {
             "dev": null,
@@ -717,6 +970,7 @@
         "inputs": [
           {
             "default": null,
+            "derived": null,
             "description": "Singular name, e.g. `blog-post`.",
             "example": "ExampleItem",
             "name": "name",
@@ -726,23 +980,30 @@
                 "description": "Nombre en singular, p. ej. `blog-post`."
               }
             },
-            "type": "string"
+            "type": "string",
+            "variants": []
           },
           {
             "default": null,
-            "description": "Plural name for routes, tables and folders, e.g. `blog-posts`.",
+            "derived": {
+              "from": "name",
+              "transform": "plural"
+            },
+            "description": "Plural name for routes, tables and folders, e.g. `blog-posts`; by default, the plural of `name`.",
             "example": "ExampleItems",
             "name": "plural",
-            "required": true,
+            "required": false,
             "translations": {
               "es-mx": {
-                "description": "Nombre en plural para rutas, tablas y carpetas, p. ej. `blog-posts`."
+                "description": "Nombre en plural para rutas, tablas y carpetas, p. ej. `blog-posts`; por defecto, el plural de `name`."
               }
             },
-            "type": "string"
+            "type": "string",
+            "variants": []
           },
           {
             "default": null,
+            "derived": null,
             "description": "Add tests; on by default when the project can run them.",
             "example": null,
             "name": "tests",
@@ -752,10 +1013,12 @@
                 "description": "Agrega pruebas; se activa por defecto cuando el proyecto puede correrlas."
               }
             },
-            "type": "bool"
+            "type": "bool",
+            "variants": []
           },
           {
             "default": "example.com/app",
+            "derived": null,
             "description": "Go module path from `go.mod`.",
             "example": "example.com/app",
             "name": "module",
@@ -765,12 +1028,278 @@
                 "description": "Ruta del módulo de Go, tomada de `go.mod`."
               }
             },
-            "type": "string"
+            "type": "string",
+            "variants": [
+              "chi",
+              "echo",
+              "echo-v5"
+            ]
           }
         ],
         "kind": "piece",
         "name": "resource",
         "needs": [],
+        "steps": [
+          {
+            "text": "Add the Prisma client the repository imports with `cuilo add backend/database`, unless `src/shared/database.ts` already exports it.",
+            "translations": {
+              "es-mx": {
+                "text": "Agrega el cliente de Prisma que importa el repositorio con `cuilo add backend/database`, a menos que `src/shared/database.ts` ya lo exporte."
+              }
+            },
+            "variants": [
+              "hono",
+              "express"
+            ],
+            "wires": false
+          },
+          {
+            "text": "Add `model ExampleItem` to `schema.prisma` with `id String @id @default(uuid())`, `name String`, `createdAt DateTime @default(now())` and `updatedAt DateTime @updatedAt`, then run `prisma migrate dev --name add-example-items` and `prisma generate`.",
+            "translations": {
+              "es-mx": {
+                "text": "Agrega `model ExampleItem` a `schema.prisma` con `id String @id @default(uuid())`, `name String`, `createdAt DateTime @default(now())` y `updatedAt DateTime @updatedAt`, y luego corre `prisma migrate dev --name add-example-items` y `prisma generate`."
+              }
+            },
+            "variants": [
+              "hono",
+              "express"
+            ],
+            "wires": false
+          },
+          {
+            "text": "Create the `example_items` table with `drizzle-kit generate`, then `drizzle-kit migrate`.",
+            "translations": {
+              "es-mx": {
+                "text": "Crea la tabla `example_items` con `drizzle-kit generate` y luego `drizzle-kit migrate`."
+              }
+            },
+            "variants": [
+              "hono",
+              "express"
+            ],
+            "wires": false
+          },
+          {
+            "text": "Mount the routes in the file that creates your Hono app, with `app.route(\"/example-items\", exampleItemRoutes(new ExampleItemService(new InMemoryExampleItemRepository())))`.",
+            "translations": {
+              "es-mx": {
+                "text": "Monta las rutas en el archivo que crea tu app de Hono, con `app.route(\"/example-items\", exampleItemRoutes(new ExampleItemService(new InMemoryExampleItemRepository())))`."
+              }
+            },
+            "variants": [
+              "hono"
+            ],
+            "wires": true
+          },
+          {
+            "text": "Mount the routes in the file that creates your Hono app, with `app.route(\"/example-items\", exampleItemRoutes(new ExampleItemService(new DrizzleExampleItemRepository(db))))`, where `db` is your Drizzle database, such as the one `cuilo add backend/database` writes to `src/shared/database.ts`.",
+            "translations": {
+              "es-mx": {
+                "text": "Monta las rutas en el archivo que crea tu app de Hono, con `app.route(\"/example-items\", exampleItemRoutes(new ExampleItemService(new DrizzleExampleItemRepository(db))))`, donde `db` es tu base de datos de Drizzle, como la que `cuilo add backend/database` escribe en `src/shared/database.ts`."
+              }
+            },
+            "variants": [
+              "hono"
+            ],
+            "wires": false
+          },
+          {
+            "text": "Mount the routes in the file that creates your Hono app, with `app.route(\"/example-items\", exampleItemRoutes(new ExampleItemService(new PrismaExampleItemRepository(prisma))))`, where `prisma` is the client from `src/shared/database.ts`.",
+            "translations": {
+              "es-mx": {
+                "text": "Monta las rutas en el archivo que crea tu app de Hono, con `app.route(\"/example-items\", exampleItemRoutes(new ExampleItemService(new PrismaExampleItemRepository(prisma))))`, donde `prisma` es el cliente de `src/shared/database.ts`."
+              }
+            },
+            "variants": [
+              "hono"
+            ],
+            "wires": false
+          },
+          {
+            "text": "Mount the routes after `app.use(express.json())` with `app.use(\"/example-items\", exampleItemRoutes(new ExampleItemService(new InMemoryExampleItemRepository())))`.",
+            "translations": {
+              "es-mx": {
+                "text": "Monta las rutas después de `app.use(express.json())` con `app.use(\"/example-items\", exampleItemRoutes(new ExampleItemService(new InMemoryExampleItemRepository())))`."
+              }
+            },
+            "variants": [
+              "express"
+            ],
+            "wires": false
+          },
+          {
+            "text": "Mount the routes after `app.use(express.json())` with `app.use(\"/example-items\", exampleItemRoutes(new ExampleItemService(new DrizzleExampleItemRepository(db))))`, where `db` is your Drizzle database, such as the one `cuilo add backend/database` writes to `src/shared/database.ts`.",
+            "translations": {
+              "es-mx": {
+                "text": "Monta las rutas después de `app.use(express.json())` con `app.use(\"/example-items\", exampleItemRoutes(new ExampleItemService(new DrizzleExampleItemRepository(db))))`, donde `db` es tu base de datos de Drizzle, como la que `cuilo add backend/database` escribe en `src/shared/database.ts`."
+              }
+            },
+            "variants": [
+              "express"
+            ],
+            "wires": false
+          },
+          {
+            "text": "Mount the routes after `app.use(express.json())` with `app.use(\"/example-items\", exampleItemRoutes(new ExampleItemService(new PrismaExampleItemRepository(prisma))))`, where `prisma` is the client from `src/shared/database.ts`.",
+            "translations": {
+              "es-mx": {
+                "text": "Monta las rutas después de `app.use(express.json())` con `app.use(\"/example-items\", exampleItemRoutes(new ExampleItemService(new PrismaExampleItemRepository(prisma))))`, donde `prisma` es el cliente de `src/shared/database.ts`."
+              }
+            },
+            "variants": [
+              "express"
+            ],
+            "wires": false
+          },
+          {
+            "text": "Declare the module with `mod example_items;` in `src/main.rs`.",
+            "translations": {
+              "es-mx": {
+                "text": "Declara el módulo con `mod example_items;` en `src/main.rs`."
+              }
+            },
+            "variants": [
+              "axum"
+            ],
+            "wires": true
+          },
+          {
+            "text": "Nest the routes before your router's layers with `.nest(\"/example-items\", example_items::routes(Arc::new(ExampleItemService::new(InMemoryExampleItemRepository::default()))))`, importing them from `example_items`.",
+            "translations": {
+              "es-mx": {
+                "text": "Anida las rutas antes de las capas de tu router con `.nest(\"/example-items\", example_items::routes(Arc::new(ExampleItemService::new(InMemoryExampleItemRepository::default()))))`, importándolas de `example_items`."
+              }
+            },
+            "variants": [
+              "axum"
+            ],
+            "wires": false
+          },
+          {
+            "text": "Create the `example_items` table with `sqlx migrate add create_example_items`, writing `CREATE TABLE example_items (id uuid PRIMARY KEY, name text NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL)`, then apply it with `sqlx migrate run`.",
+            "translations": {
+              "es-mx": {
+                "text": "Crea la tabla `example_items` con `sqlx migrate add create_example_items`, escribiendo `CREATE TABLE example_items (id uuid PRIMARY KEY, name text NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL)`, y luego aplícala con `sqlx migrate run`."
+              }
+            },
+            "variants": [
+              "axum"
+            ],
+            "wires": false
+          },
+          {
+            "text": "Nest the routes before your router's layers with `.nest(\"/example-items\", example_items::routes(Arc::new(ExampleItemService::new(PgExampleItemRepository::new(pool)))))`, importing them from `example_items`, where `pool` is your `PgPool`, such as the one `database::connect()` from `cuilo add backend/database` returns.",
+            "translations": {
+              "es-mx": {
+                "text": "Anida las rutas antes de las capas de tu router con `.nest(\"/example-items\", example_items::routes(Arc::new(ExampleItemService::new(PgExampleItemRepository::new(pool)))))`, importándolas de `example_items`, donde `pool` es tu `PgPool`, como el que devuelve `database::connect()` de `cuilo add backend/database`."
+              }
+            },
+            "variants": [
+              "axum"
+            ],
+            "wires": false
+          },
+          {
+            "text": "Include the routes in `app/main.py` with `app.include_router(example_items_router)`, importing `router as example_items_router` from `app.example_items.router`.",
+            "translations": {
+              "es-mx": {
+                "text": "Incluye las rutas en `app/main.py` con `app.include_router(example_items_router)`, importando `router as example_items_router` de `app.example_items.router`."
+              }
+            },
+            "variants": [
+              "fastapi"
+            ],
+            "wires": true
+          },
+          {
+            "text": "Add the `app/database.py` the tables and dependencies import with `cuilo add backend/database`, unless the project already has it.",
+            "translations": {
+              "es-mx": {
+                "text": "Agrega el `app/database.py` que importan las tablas y las dependencias con `cuilo add backend/database`, a menos que el proyecto ya lo tenga."
+              }
+            },
+            "variants": [
+              "fastapi"
+            ],
+            "wires": false
+          },
+          {
+            "text": "Create the `example_items` table, e.g. with an Alembic migration autogenerated from `Base.metadata`.",
+            "translations": {
+              "es-mx": {
+                "text": "Crea la tabla `example_items`, p. ej. con una migración de Alembic generada a partir de `Base.metadata`."
+              }
+            },
+            "variants": [
+              "fastapi"
+            ],
+            "wires": false
+          },
+          {
+            "text": "Create the `example_items` table, e.g. with `db.AutoMigrate(&exampleitems.ExampleItem{})`.",
+            "translations": {
+              "es-mx": {
+                "text": "Crea la tabla `example_items`, p. ej. con `db.AutoMigrate(&exampleitems.ExampleItem{})`."
+              }
+            },
+            "variants": [
+              "chi",
+              "echo",
+              "echo-v5"
+            ],
+            "wires": false
+          },
+          {
+            "text": "Mount the routes with `r.Mount(\"/example-items\", exampleitems.NewHandler(exampleitems.NewService(exampleitems.NewMemoryRepository())).Routes())`, importing `example.com/app/internal/exampleitems`.",
+            "translations": {
+              "es-mx": {
+                "text": "Monta las rutas con `r.Mount(\"/example-items\", exampleitems.NewHandler(exampleitems.NewService(exampleitems.NewMemoryRepository())).Routes())`, importando `example.com/app/internal/exampleitems`."
+              }
+            },
+            "variants": [
+              "chi"
+            ],
+            "wires": false
+          },
+          {
+            "text": "Mount the routes with `r.Mount(\"/example-items\", exampleitems.NewHandler(exampleitems.NewService(exampleitems.NewGormRepository(db))).Routes())`, importing `example.com/app/internal/exampleitems`, where `db` is your `*gorm.DB`, such as the one `database.Open()` from `cuilo add backend/database` returns.",
+            "translations": {
+              "es-mx": {
+                "text": "Monta las rutas con `r.Mount(\"/example-items\", exampleitems.NewHandler(exampleitems.NewService(exampleitems.NewGormRepository(db))).Routes())`, importando `example.com/app/internal/exampleitems`, donde `db` es tu `*gorm.DB`, como el que devuelve `database.Open()` de `cuilo add backend/database`."
+              }
+            },
+            "variants": [
+              "chi"
+            ],
+            "wires": false
+          },
+          {
+            "text": "Register the routes with `exampleitems.NewHandler(exampleitems.NewService(exampleitems.NewMemoryRepository())).Register(e.Group(\"/example-items\"))`, importing `example.com/app/internal/exampleitems`.",
+            "translations": {
+              "es-mx": {
+                "text": "Registra las rutas con `exampleitems.NewHandler(exampleitems.NewService(exampleitems.NewMemoryRepository())).Register(e.Group(\"/example-items\"))`, importando `example.com/app/internal/exampleitems`."
+              }
+            },
+            "variants": [
+              "echo",
+              "echo-v5"
+            ],
+            "wires": false
+          },
+          {
+            "text": "Register the routes with `exampleitems.NewHandler(exampleitems.NewService(exampleitems.NewGormRepository(db))).Register(e.Group(\"/example-items\"))`, importing `example.com/app/internal/exampleitems`, where `db` is your `*gorm.DB`, such as the one `database.Open()` from `cuilo add backend/database` returns.",
+            "translations": {
+              "es-mx": {
+                "text": "Registra las rutas con `exampleitems.NewHandler(exampleitems.NewService(exampleitems.NewGormRepository(db))).Register(e.Group(\"/example-items\"))`, importando `example.com/app/internal/exampleitems`, donde `db` es tu `*gorm.DB`, como el que devuelve `database.Open()` de `cuilo add backend/database`."
+              }
+            },
+            "variants": [
+              "echo",
+              "echo-v5"
+            ],
+            "wires": false
+          }
+        ],
         "target": "src/modules/example-items",
         "translations": {
           "es-mx": {
@@ -838,7 +1367,7 @@
               "react",
               "lit"
             ],
-            "version": "^4.0"
+            "version": "^5.1"
           },
           {
             "dev": true,
@@ -1022,6 +1551,7 @@
         "inputs": [
           {
             "default": null,
+            "derived": null,
             "description": "Component name, e.g. `status-badge`.",
             "example": "ExampleAtom",
             "name": "name",
@@ -1031,10 +1561,12 @@
                 "description": "Nombre del componente, p. ej. `status-badge`."
               }
             },
-            "type": "string"
+            "type": "string",
+            "variants": []
           },
           {
             "default": null,
+            "derived": null,
             "description": "Add a test file; on by default when the project can run it.",
             "example": null,
             "name": "tests",
@@ -1044,10 +1576,12 @@
                 "description": "Agrega un archivo de pruebas; se activa por defecto cuando el proyecto puede correrlo."
               }
             },
-            "type": "bool"
+            "type": "bool",
+            "variants": []
           },
           {
             "default": "app",
+            "derived": null,
             "description": "App name: the SwiftUI app folder or the Flutter package.",
             "example": "ExampleApp",
             "name": "app",
@@ -1057,25 +1591,75 @@
                 "description": "Nombre de la app: la carpeta de la app de SwiftUI o el paquete de Flutter."
               }
             },
-            "type": "string"
+            "type": "string",
+            "variants": [
+              "flutter",
+              "swiftui-package",
+              "swiftui"
+            ]
           },
           {
             "default": "com.example.app",
-            "description": "Kotlin package for Jetpack Compose.",
+            "derived": null,
+            "description": "Kotlin package for Jetpack Compose and Compose Multiplatform.",
             "example": "com.example.app",
             "name": "package",
             "required": false,
             "translations": {
               "es-mx": {
-                "description": "Paquete de Kotlin para Jetpack Compose."
+                "description": "Paquete de Kotlin para Jetpack Compose y Compose Multiplatform."
               }
             },
-            "type": "string"
+            "type": "string",
+            "variants": [
+              "compose-multiplatform",
+              "compose"
+            ]
           }
         ],
         "kind": "piece",
         "name": "atom",
         "needs": [],
+        "steps": [
+          {
+            "text": "Declare the module with `pub mod example_atom;` in `src/ui/atoms/mod.rs`, which `src/ui/mod.rs` declares with `pub mod atoms;`.",
+            "translations": {
+              "es-mx": {
+                "text": "Declara el módulo con `pub mod example_atom;` en `src/ui/atoms/mod.rs`, que `src/ui/mod.rs` declara con `pub mod atoms;`."
+              }
+            },
+            "variants": [
+              "leptos",
+              "dioxus",
+              "yew"
+            ],
+            "wires": false
+          },
+          {
+            "text": "Let the tests run on the JVM with Robolectric: in `app/build.gradle.kts`, add `org.robolectric:robolectric` and `androidx.compose.ui:ui-test-junit4`, with the Compose BOM, to `testImplementation` and `androidx.compose.ui:ui-test-manifest` to `debugImplementation`, and set `testOptions.unitTests.isIncludeAndroidResources = true`.",
+            "translations": {
+              "es-mx": {
+                "text": "Para que las pruebas corran en la JVM con Robolectric: en `app/build.gradle.kts`, agrega `org.robolectric:robolectric` y `androidx.compose.ui:ui-test-junit4`, con el BOM de Compose, a `testImplementation` y `androidx.compose.ui:ui-test-manifest` a `debugImplementation`, y define `testOptions.unitTests.isIncludeAndroidResources = true`."
+              }
+            },
+            "variants": [
+              "compose"
+            ],
+            "wires": false
+          },
+          {
+            "text": "Let the tests run on the JVM target: add `org.jetbrains.compose.ui:ui-test` and `compose.desktop.currentOs` to the `jvmTest` dependencies of the module the piece is in, `shared` or `composeApp`.",
+            "translations": {
+              "es-mx": {
+                "text": "Para que las pruebas corran en el target de la JVM: agrega `org.jetbrains.compose.ui:ui-test` y `compose.desktop.currentOs` a las dependencias de `jvmTest` del módulo donde está la pieza, `shared` o `composeApp`."
+              }
+            },
+            "variants": [
+              "compose-multiplatform"
+            ],
+            "wires": false
+          }
+        ],
         "target": "src/ui/atoms",
         "translations": {
           "es-mx": {
@@ -1116,7 +1700,7 @@
               "react",
               "lit"
             ],
-            "version": "^4.0"
+            "version": "^5.1"
           },
           {
             "dev": true,
@@ -1301,6 +1885,7 @@
         "inputs": [
           {
             "default": null,
+            "derived": null,
             "description": "Component name, e.g. `search-field`.",
             "example": "ExampleMolecule",
             "name": "name",
@@ -1310,10 +1895,12 @@
                 "description": "Nombre del componente, p. ej. `search-field`."
               }
             },
-            "type": "string"
+            "type": "string",
+            "variants": []
           },
           {
             "default": null,
+            "derived": null,
             "description": "Add a test file; on by default when the project can run it.",
             "example": null,
             "name": "tests",
@@ -1323,10 +1910,12 @@
                 "description": "Agrega un archivo de pruebas; se activa por defecto cuando el proyecto puede correrlo."
               }
             },
-            "type": "bool"
+            "type": "bool",
+            "variants": []
           },
           {
             "default": "app",
+            "derived": null,
             "description": "App name: the SwiftUI app folder or the Flutter package.",
             "example": "ExampleApp",
             "name": "app",
@@ -1336,25 +1925,75 @@
                 "description": "Nombre de la app: la carpeta de la app de SwiftUI o el paquete de Flutter."
               }
             },
-            "type": "string"
+            "type": "string",
+            "variants": [
+              "flutter",
+              "swiftui-package",
+              "swiftui"
+            ]
           },
           {
             "default": "com.example.app",
-            "description": "Kotlin package for Jetpack Compose.",
+            "derived": null,
+            "description": "Kotlin package for Jetpack Compose and Compose Multiplatform.",
             "example": "com.example.app",
             "name": "package",
             "required": false,
             "translations": {
               "es-mx": {
-                "description": "Paquete de Kotlin para Jetpack Compose."
+                "description": "Paquete de Kotlin para Jetpack Compose y Compose Multiplatform."
               }
             },
-            "type": "string"
+            "type": "string",
+            "variants": [
+              "compose-multiplatform",
+              "compose"
+            ]
           }
         ],
         "kind": "piece",
         "name": "molecule",
         "needs": [],
+        "steps": [
+          {
+            "text": "Declare the module with `pub mod example_molecule;` in `src/ui/molecules/mod.rs`, which `src/ui/mod.rs` declares with `pub mod molecules;`.",
+            "translations": {
+              "es-mx": {
+                "text": "Declara el módulo con `pub mod example_molecule;` en `src/ui/molecules/mod.rs`, que `src/ui/mod.rs` declara con `pub mod molecules;`."
+              }
+            },
+            "variants": [
+              "leptos",
+              "dioxus",
+              "yew"
+            ],
+            "wires": false
+          },
+          {
+            "text": "Let the tests run on the JVM with Robolectric: in `app/build.gradle.kts`, add `org.robolectric:robolectric` and `androidx.compose.ui:ui-test-junit4`, with the Compose BOM, to `testImplementation` and `androidx.compose.ui:ui-test-manifest` to `debugImplementation`, and set `testOptions.unitTests.isIncludeAndroidResources = true`.",
+            "translations": {
+              "es-mx": {
+                "text": "Para que las pruebas corran en la JVM con Robolectric: en `app/build.gradle.kts`, agrega `org.robolectric:robolectric` y `androidx.compose.ui:ui-test-junit4`, con el BOM de Compose, a `testImplementation` y `androidx.compose.ui:ui-test-manifest` a `debugImplementation`, y define `testOptions.unitTests.isIncludeAndroidResources = true`."
+              }
+            },
+            "variants": [
+              "compose"
+            ],
+            "wires": false
+          },
+          {
+            "text": "Let the tests run on the JVM target: add `org.jetbrains.compose.ui:ui-test` and `compose.desktop.currentOs` to the `jvmTest` dependencies of the module the piece is in, `shared` or `composeApp`.",
+            "translations": {
+              "es-mx": {
+                "text": "Para que las pruebas corran en el target de la JVM: agrega `org.jetbrains.compose.ui:ui-test` y `compose.desktop.currentOs` a las dependencias de `jvmTest` del módulo donde está la pieza, `shared` o `composeApp`."
+              }
+            },
+            "variants": [
+              "compose-multiplatform"
+            ],
+            "wires": false
+          }
+        ],
         "target": "src/ui/molecules",
         "translations": {
           "es-mx": {
@@ -1395,7 +2034,7 @@
               "react",
               "lit"
             ],
-            "version": "^4.0"
+            "version": "^5.1"
           },
           {
             "dev": true,
@@ -1580,6 +2219,7 @@
         "inputs": [
           {
             "default": null,
+            "derived": null,
             "description": "Component name, e.g. `site-header`.",
             "example": "ExampleOrganism",
             "name": "name",
@@ -1589,10 +2229,12 @@
                 "description": "Nombre del componente, p. ej. `site-header`."
               }
             },
-            "type": "string"
+            "type": "string",
+            "variants": []
           },
           {
             "default": null,
+            "derived": null,
             "description": "Add a test file; on by default when the project can run it.",
             "example": null,
             "name": "tests",
@@ -1602,10 +2244,12 @@
                 "description": "Agrega un archivo de pruebas; se activa por defecto cuando el proyecto puede correrlo."
               }
             },
-            "type": "bool"
+            "type": "bool",
+            "variants": []
           },
           {
             "default": "app",
+            "derived": null,
             "description": "App name: the SwiftUI app folder or the Flutter package.",
             "example": "ExampleApp",
             "name": "app",
@@ -1615,25 +2259,75 @@
                 "description": "Nombre de la app: la carpeta de la app de SwiftUI o el paquete de Flutter."
               }
             },
-            "type": "string"
+            "type": "string",
+            "variants": [
+              "flutter",
+              "swiftui-package",
+              "swiftui"
+            ]
           },
           {
             "default": "com.example.app",
-            "description": "Kotlin package for Jetpack Compose.",
+            "derived": null,
+            "description": "Kotlin package for Jetpack Compose and Compose Multiplatform.",
             "example": "com.example.app",
             "name": "package",
             "required": false,
             "translations": {
               "es-mx": {
-                "description": "Paquete de Kotlin para Jetpack Compose."
+                "description": "Paquete de Kotlin para Jetpack Compose y Compose Multiplatform."
               }
             },
-            "type": "string"
+            "type": "string",
+            "variants": [
+              "compose-multiplatform",
+              "compose"
+            ]
           }
         ],
         "kind": "piece",
         "name": "organism",
         "needs": [],
+        "steps": [
+          {
+            "text": "Declare the module with `pub mod example_organism;` in `src/ui/organisms/mod.rs`, which `src/ui/mod.rs` declares with `pub mod organisms;`.",
+            "translations": {
+              "es-mx": {
+                "text": "Declara el módulo con `pub mod example_organism;` en `src/ui/organisms/mod.rs`, que `src/ui/mod.rs` declara con `pub mod organisms;`."
+              }
+            },
+            "variants": [
+              "leptos",
+              "dioxus",
+              "yew"
+            ],
+            "wires": false
+          },
+          {
+            "text": "Let the tests run on the JVM with Robolectric: in `app/build.gradle.kts`, add `org.robolectric:robolectric` and `androidx.compose.ui:ui-test-junit4`, with the Compose BOM, to `testImplementation` and `androidx.compose.ui:ui-test-manifest` to `debugImplementation`, and set `testOptions.unitTests.isIncludeAndroidResources = true`.",
+            "translations": {
+              "es-mx": {
+                "text": "Para que las pruebas corran en la JVM con Robolectric: en `app/build.gradle.kts`, agrega `org.robolectric:robolectric` y `androidx.compose.ui:ui-test-junit4`, con el BOM de Compose, a `testImplementation` y `androidx.compose.ui:ui-test-manifest` a `debugImplementation`, y define `testOptions.unitTests.isIncludeAndroidResources = true`."
+              }
+            },
+            "variants": [
+              "compose"
+            ],
+            "wires": false
+          },
+          {
+            "text": "Let the tests run on the JVM target: add `org.jetbrains.compose.ui:ui-test` and `compose.desktop.currentOs` to the `jvmTest` dependencies of the module the piece is in, `shared` or `composeApp`.",
+            "translations": {
+              "es-mx": {
+                "text": "Para que las pruebas corran en el target de la JVM: agrega `org.jetbrains.compose.ui:ui-test` y `compose.desktop.currentOs` a las dependencias de `jvmTest` del módulo donde está la pieza, `shared` o `composeApp`."
+              }
+            },
+            "variants": [
+              "compose-multiplatform"
+            ],
+            "wires": false
+          }
+        ],
         "target": "src/ui/organisms",
         "translations": {
           "es-mx": {

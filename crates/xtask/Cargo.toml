@@ -8,6 +8,8 @@ license.workspace = true
 publish = false
 
 [dependencies]
+# Reads the revocation list as cuilo does; without the network sources.
+cuilo-packs = { path = "../cuilo-packs", default-features = false }
 semver.workspace = true
 serde_json.workspace = true
 toml.workspace = true

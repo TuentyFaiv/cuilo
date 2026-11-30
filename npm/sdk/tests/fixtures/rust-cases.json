@@ -1,0 +1,200 @@
+{
+	"about": "Inputs and expected results of cuilo's Rust tests, for @cuilo/sdk's tests to run the same cases. Each section names the Rust test it copies.",
+	"parse": {
+		"from": "crates/cuilo-packs/src/spec.rs: parse_should_read_every_kind_of_source, git_should_split_the_url_folder_and_reference",
+		"cases": [
+			{
+				"source": "ui",
+				"spec": {
+					"kind": "official",
+					"name": "ui"
+				}
+			},
+			{
+				"source": "./packs/mine",
+				"spec": {
+					"kind": "path",
+					"path": "./packs/mine"
+				}
+			},
+			{
+				"source": "gh:acme/packs/ui@v1.2.0",
+				"spec": {
+					"kind": "github",
+					"owner": "acme",
+					"repo": "packs",
+					"dir": "ui",
+					"reference": "v1.2.0"
+				}
+			},
+			{
+				"source": "@acme/ui",
+				"spec": {
+					"kind": "alias",
+					"namespace": "@acme",
+					"pack": "ui"
+				}
+			},
+			{
+				"source": "@acme/ui@v1.2.0",
+				"spec": {
+					"kind": "alias",
+					"namespace": "@acme",
+					"pack": "ui",
+					"reference": "v1.2.0"
+				}
+			},
+			{
+				"source": "https://example.com/ui-1.0.0.tar.gz",
+				"spec": {
+					"kind": "tarball",
+					"url": "https://example.com/ui-1.0.0.tar.gz"
+				}
+			},
+			{
+				"source": "git:ssh://git@example.com:2222/acme/packs.git//ui@abc123",
+				"spec": {
+					"kind": "git",
+					"url": "ssh://git@example.com:2222/acme/packs.git",
+					"dir": "ui",
+					"reference": "abc123"
+				}
+			}
+		]
+	},
+	"roundTrip": {
+		"from": "crates/cuilo-packs/src/spec.rs: display_should_round_trip",
+		"sources": [
+			"official:ui",
+			"path:./packs/mine",
+			"gh:acme/packs/ui@v1.2.0",
+			"@acme/ui",
+			"@acme/ui@ui/v1.2.0",
+			"git:git@github.com:acme/packs.git@v1.2.0",
+			"git:git@gitlab.com:acme/packs.git//packs/ui@v2",
+			"registry:@acme/card",
+			"registry:https://acme.dev/r/card.json"
+		]
+	},
+	"invalid": {
+		"from": "crates/cuilo-packs/src/spec.rs: parse_should_reject_unpinned_and_insecure_sources",
+		"sources": [
+			"gh:acme/packs",
+			"http://example.com/x.tar.gz",
+			"https://example.com/pack",
+			"gh:acme/packs@--upload-pack",
+			"git:-oProxyCommand=x:y@v1",
+			"git:ext::sh -c touch@v1",
+			"git:file:///tmp/repo@v1",
+			"git:/tmp/repo@v1",
+			"git:http://example.com/repo.git@v1",
+			"git:https://gitlab.com/acme/packs.git@v1",
+			"registry:http://acme.dev/r/card.json",
+			"registry:https://acme.dev/r/card",
+			"registry:../card",
+			"registry:card",
+			"git:git@github.com:acme/packs.git",
+			"@acme/ui@--upload-pack",
+			"gh:acme/packs@*"
+		]
+	},
+	"archive": {
+		"from": "crates/cuilo-packs/src/spec.rs: github_should_download_the_tag_archive",
+		"cases": [
+			{
+				"source": "gh:acme/packs@v1.2.0",
+				"url": "https://codeload.github.com/acme/packs/tar.gz/v1.2.0"
+			}
+		]
+	},
+	"namespaces": {
+		"from": "crates/cuilo-packs/src/spec.rs: namespace_should_list_tags_only_of_repositories_written_with_a_star",
+		"fixed": ["gh:acme/packs@v1.2.0"],
+		"tagged": [
+			{
+				"target": "gh:acme/packs@*",
+				"at": "v1.3.0",
+				"source": "gh:acme/packs@v1.3.0",
+				"written": "gh:acme/packs@*"
+			},
+			{
+				"target": "git:git@gitlab.com:acme/packs.git//packs@*",
+				"at": "v2.0.0",
+				"source": "git:git@gitlab.com:acme/packs.git//packs@v2.0.0",
+				"written": "git:git@gitlab.com:acme/packs.git//packs@*"
+			}
+		],
+		"invalid": ["./vendor@*", "https://example.com/x.tar.gz@*", "gh:acme@*"]
+	},
+	"versionTags": {
+		"from": "crates/cuilo-packs/src/resolver.rs: version_tags_should_prefer_a_member_s_own_tags, version_tags_should_leave_out_tags_no_source_can_name",
+		"tags": ["v1.0.0", "core/v1.1.0", "core/1.2.0", "ui/v3.0.0", "latest", "v1.0", "v1.0.1+build.5", "docs/v2.0.0+exp"],
+		"members": {
+			"core": ["1.1.0 core/v1.1.0", "1.2.0 core/1.2.0"],
+			"ui": ["3.0.0 ui/v3.0.0"],
+			"other": ["1.0.0 v1.0.0"],
+			"docs": []
+		}
+	},
+	"listingIds": {
+		"from": "crates/cuilo-core/src/directory/listing.rs: listing_ids_should_round_trip_through_paths",
+		"valid": ["acme/acme-ui"],
+		"invalid": ["Acme/ui", "acme", "acme/ui/x"]
+	},
+	"plainText": {
+		"from": "crates/cuilo-core/src/directory/text.rs: plain_should_refuse_tags_controls_and_invisible_characters",
+		"max": 100,
+		"valid": ["Cards for Svelte.", "a < b and c > d", "x <= 2", "Ships `card` <3"],
+		"invalid": [
+			"<script>alert(1)</script>",
+			"see </p>",
+			"<!-- x -->",
+			"<?php",
+			"<img src=x onerror=alert(1)>",
+			"line\nbreak",
+			"tab\there",
+			"rtl \u202egnp.exe",
+			"zero\u200bwidth",
+			"ends with <"
+		],
+		"tooLong": {
+			"text": "aaaaaaaaaaa",
+			"max": 10,
+			"message": "`description` is longer than 10 characters"
+		}
+	},
+	"httpsUrls": {
+		"from": "crates/cuilo-core/src/directory/text.rs: https_url_should_take_plain_https_urls_only",
+		"max": 512,
+		"valid": [
+			"https://acme.dev",
+			"https://github.com/acme/packs/releases/download/v1.0.0/acme-ui-1.0.0.tar.gz",
+			"https://packs.acme.dev:8443/ui.tgz?x=1#top"
+		],
+		"invalid": [
+			"http://acme.dev",
+			"javascript:alert(1)",
+			"https://user:pw@acme.dev/",
+			"https://acme.dev/\"onmouseover=\"x",
+			"https://acme.dev/<script>",
+			"https://localhost/",
+			"https:///path",
+			"https://acme.dev/a b"
+		]
+	},
+	"keys": {
+		"from": "crates/cuilo-core/src/directory/text.rs: logins_keys_and_key_ids_should_follow_their_formats",
+		"logins": {
+			"valid": ["TuentyFaiv", "a-b-1"],
+			"invalid": ["-a", "a--b", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+		},
+		"publicKeys": {
+			"valid": ["RWRoNVPtXUMWT93TXAEzSgMQZZO8ItvIHAOjovCmL8xjnEh0Jbz/QIcL"],
+			"invalid": ["RWRoNVPtXUMWT93TXAEzSgMQZZO8ItvIHAOjovCmL8xjnEh0Jbz/QIc<"]
+		},
+		"keyIds": {
+			"valid": ["1C507A396C8260A0"],
+			"invalid": ["1c507a396c8260a0"]
+		}
+	}
+}

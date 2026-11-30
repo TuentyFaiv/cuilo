@@ -1,5 +1,7 @@
 //! Comment directives (`@cuilo if`, `else`, `end`) that keep or drop lines, in any comment style.
 
+use std::borrow::Cow;
+
 use super::expr::{Expr, ExprError};
 use crate::model::Values;
 
@@ -70,22 +72,46 @@ pub fn conditions(text: &str) -> Result<Vec<Expr>, BlockError> {
 	)
 }
 
+/// A line of a template that a render keeps.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct KeptLine<'a> {
+	/// Its 0-based index among the template's lines.
+	pub index: usize,
+	/// The line as kept, with its line ending: the line itself, or the code before an inline `@cuilo if`.
+	pub text: Cow<'a, str>,
+	/// Whether an inline `@cuilo if` ends the template line.
+	pub inline: bool,
+}
+
 /// Keeps or drops lines of `text` according to its directives and `values`.
 pub fn process(text: &str, values: &Values) -> Result<String, BlockError> {
+	Ok(kept(text, values)?.into_iter().map(|line| line.text).collect())
+}
+
+/// The lines of `text` that its directives keep with `values`, in order.
+pub(crate) fn kept<'a>(text: &'a str, values: &Values) -> Result<Vec<KeptLine<'a>>, BlockError> {
 	struct Frame {
 		parent: bool,
 		matched: bool,
 		active: bool,
 	}
 
-	let mut output = String::with_capacity(text.len());
+	let mut output = Vec::new();
 	let mut stack: Vec<Frame> = Vec::new();
 
-	for line in parse(text)? {
+	for (index, line) in parse(text)?.into_iter().enumerate() {
 		let active = stack.last().is_none_or(|frame| frame.active);
 		match line {
-			Line::Text(text) if active => output.push_str(text),
-			Line::Inline { code, condition } if active && condition.eval(values) => output.push_str(&code),
+			Line::Text(text) if active => output.push(KeptLine {
+				index,
+				text: Cow::Borrowed(text),
+				inline: false,
+			}),
+			Line::Inline { code, condition } if active && condition.eval(values) => output.push(KeptLine {
+				index,
+				text: Cow::Owned(code),
+				inline: true,
+			}),
 			Line::Text(_) | Line::Inline { .. } => {}
 			Line::If(condition) => {
 				let matched = condition.eval(values);

@@ -4,8 +4,12 @@ use std::path::PathBuf;
 
 use cuilo_core::model::Digest;
 use cuilo_core::pack::PackError;
+use cuilo_core::policy::Violations;
+
+use semver::Version;
 
 use crate::format::ArchiveError;
+use crate::requirements::RequirementError;
 use crate::spec::SpecError;
 use crate::transport::FetchError;
 
@@ -37,7 +41,8 @@ pub enum SourceError {
 	/// A registry item cannot be used.
 	#[error("registry item: {0}")]
 	Registry(String),
-	/// The signature is invalid, revoked, untrusted or missing while required.
+	/// The signature is invalid, revoked, untrusted or missing while required: by the user config, or by a namespace
+	/// written with `@*`.
 	#[error("{0}")]
 	Signature(String),
 	/// A pack from a source other than cuilo itself uses the name of an official pack.
@@ -70,6 +75,19 @@ pub enum SourceError {
 		/// Hash of what the source serves now.
 		actual: Digest,
 	},
+	/// A version tag holds another version of the pack.
+	#[error("`{spec}` is tagged {tag}, but the pack there is version {found}")]
+	TagVersion {
+		/// The source, with its tag.
+		spec: String,
+		/// The version the tag names.
+		tag: Version,
+		/// The version in its `pack.toml`.
+		found: Version,
+	},
+	/// The packs a pack requires could not be resolved.
+	#[error(transparent)]
+	Requirement(Box<RequirementError>),
 	/// Reading or writing the cache failed.
 	#[error("pack cache `{path}`: {source}")]
 	Cache {
@@ -78,4 +96,19 @@ pub enum SourceError {
 		/// The cause.
 		source: std::io::Error,
 	},
+	/// The team policy does not allow the source, so nothing was downloaded from it.
+	#[error(transparent)]
+	Policy(Violations),
+	/// The community directory could not be read, does not list the pack, or lists it at a lower tier than asked.
+	#[error("{0}")]
+	Directory(String),
+	/// A GitHub attestation is required, and the source has none that verifies, or cannot have one.
+	#[error("{0}")]
+	Attestation(String),
+}
+
+impl From<RequirementError> for SourceError {
+	fn from(error: RequirementError) -> Self {
+		Self::Requirement(Box::new(error))
+	}
 }

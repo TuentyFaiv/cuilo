@@ -9,7 +9,7 @@ editUrl: false
 
 Project settings in `cuilo.json` or `cuilo.toml`, committed with the project.
 
-Editors can complete and check this file with its JSON Schema, [`config.schema.json`](https://github.com/TuentyFaiv/cuilo/blob/main/schemas/config.schema.json).
+Editors can complete and check this file with its JSON Schema, [`config.schema.json`](https://cuilo.dev/schemas/v2.0.0-alpha.2/config.schema.json). Point editors at it with `"$schema": "https://cuilo.dev/schemas/v2.0.0-alpha.2/config.schema.json"` in `cuilo.json`, or with a first line `#:schema https://cuilo.dev/schemas/v2.0.0-alpha.2/config.schema.json` in `cuilo.toml`. Other versions are listed in [JSON Schemas](/reference/schemas/).
 
 ## Fields
 
@@ -77,7 +77,8 @@ The class-name helper module, default `<lib>/utils`.
 
 **Type:** `string` · optional
 
-Stylesheet that items' CSS variables go into, e.g. `src/app/globals.css`.
+Stylesheet that items' CSS, CSS variables and Tailwind config go into, e.g. `src/app/globals.css`; when unset,
+the `tailwind.css` of `components.json`, else the CSS file nearest the root that loads Tailwind.
 
 #### `registry.namespaces`
 
@@ -95,7 +96,9 @@ Keep `"use client"` directives, for projects with React Server Components.
 
 **Type:** `map of string` · optional
 
-Pack namespaces, e.g. `"@acme": "gh:acme/packs@v1.2.0"`, so `@acme/ui` names a pack in it.
+Pack namespaces, e.g. `"@acme": "gh:acme/packs@v1.2.0"`, so `@acme/ui` names a pack in it. `@*` in place of
+the tag of a `gh:` or `git:` repository, as in `"gh:acme/packs@*"`, lets cuilo choose among its version tags,
+and `@acme/ui@v1.3.0` names one of them; packs from such a namespace must be signed by a key you trust.
 
 ### `stack`
 

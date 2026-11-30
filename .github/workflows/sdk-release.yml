@@ -1,0 +1,106 @@
+name: SDK release
+
+# Publishes @cuilo/sdk from npm/sdk on an `sdk-v<version>` tag. The check job tests and packs the tagged commit
+# without any credentials; the publish job waits for approval of the `release` environment and publishes that
+# tarball, so it installs and runs nothing from the repository.
+on:
+  push:
+    tags: ["sdk-v*"]
+
+permissions: {}
+
+concurrency:
+  group: sdk-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Test and pack
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Match the tag to the package version
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="$(jq -r .version npm/sdk/package.json)"
+          if [ "sdk-v$version" != "$TAG" ]; then
+            echo "::error::tag $TAG does not match version $version in npm/sdk/package.json"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+          no-cache: true
+      # Only the SDK's own dependencies, and no package's install scripts, so nothing else can rewrite what is packed.
+      - name: Install the SDK's dependencies
+        run: bun install --frozen-lockfile --ignore-scripts --filter @cuilo/sdk
+      - name: Test, type-check and build
+        working-directory: npm/sdk
+        run: |
+          bun test
+          bun run typecheck
+          bun run build
+      - name: Pack
+        working-directory: npm/sdk
+        run: |
+          mkdir "$RUNNER_TEMP/package"
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/package"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sdk-package
+          path: ${{ runner.temp }}/package/*.tgz
+          if-no-files-found: error
+
+  publish:
+    name: npm
+    needs: check
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      id-token: write # for trusted publishing and provenance
+    steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sdk-package
+          path: ${{ runner.temp }}/package
+      - name: Choose the dist-tag
+        id: dist-tag
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          # A pre-release is `latest` until npm has a stable release; the 0.0.0 name placeholder doesn't count.
+          dist_tag() {
+            case "$1" in *-*) ;; *) echo latest; return ;; esac
+            case "$2" in "" | 0.0.0 | *-*) echo latest ;; *) echo next ;; esac
+          }
+          if ! current="$(npm view @cuilo/sdk dist-tags.latest 2> "$RUNNER_TEMP/npm-view.log")"; then
+            if ! grep -q 'code E404' "$RUNNER_TEMP/npm-view.log"; then
+              cat "$RUNNER_TEMP/npm-view.log"
+              echo "::error::could not read the dist-tags of @cuilo/sdk"
+              exit 1
+            fi
+            current=""
+          fi
+          tag="$(dist_tag "$VERSION" "$current")"
+          echo "latest is ${current:-missing}, so $VERSION is published as $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Publish with provenance (trusted publishing)
+        env:
+          TAG: ${{ steps.dist-tag.outputs.tag }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: npm publish "$RUNNER_TEMP/package/cuilo-sdk-$VERSION.tgz" --provenance --access public --tag "$TAG"

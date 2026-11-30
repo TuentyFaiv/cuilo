@@ -144,6 +144,7 @@ fn values() -> Values {
 fn request<'a>(pack: &'a Pack, inputs: &'a Values, wire: bool) -> PieceRequest<'a> {
 	PieceRequest {
 		pack,
+		required: &[],
 		piece: "page",
 		inputs,
 		variant: None,
@@ -559,6 +560,7 @@ fn skipping_the_wired_file_in_review_should_list_its_step_again() -> TestResult 
 fn update(pack: &Pack) -> UpdateRequest<'_> {
 	UpdateRequest {
 		pack,
+		required: &[],
 		granted: None,
 		on_conflict: OnConflict::Refuse,
 		force: false,

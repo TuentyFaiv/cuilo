@@ -8,7 +8,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use semver::Version;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::model::Glob;
+use crate::model::{Glob, PackRef, PieceRef, VersionRange};
 
 /// The only manifest schema version this build reads.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -120,6 +120,38 @@ impl Locale {
 	pub fn as_str(&self) -> &str {
 		&self.0
 	}
+
+	/// The locale a POSIX locale setting names, such as `es-mx` for `es_MX.UTF-8` or `pt-br` for `pt_BR@latin`;
+	/// `None` for `C`, `POSIX` and anything that is not a language tag.
+	#[must_use]
+	pub fn from_posix(setting: &str) -> Option<Self> {
+		let tag = setting.split(['.', '@']).next().unwrap_or_default();
+		if matches!(tag, "C" | "POSIX") {
+			return None;
+		}
+		Self::new(&tag.replace('_', "-").to_ascii_lowercase()).ok()
+	}
+
+	/// The language alone, e.g. `es` for `es-mx`.
+	#[must_use]
+	pub fn language(&self) -> &str {
+		self.0.split('-').next().unwrap_or(&self.0)
+	}
+
+	/// The one of `available` to show a reader in this locale: the same tag, else its language alone, else the
+	/// first other tag of the same language in order, so `es` and `es-ar` readers get `es-mx`; `None` when none
+	/// shares the language.
+	#[must_use]
+	pub fn best_match<'a>(&self, available: impl IntoIterator<Item = &'a Self>) -> Option<&'a Self> {
+		let mut same_language: Vec<&Self> = available
+			.into_iter()
+			.filter(|locale| locale.language() == self.language())
+			.collect();
+		same_language.sort();
+		let exact = same_language.iter().find(|locale| *locale == &self);
+		let language = same_language.iter().find(|locale| locale.as_str() == self.language());
+		exact.or(language).or(same_language.first()).copied()
+	}
 }
 
 impl fmt::Display for Locale {
@@ -186,6 +218,13 @@ pub struct PackManifest {
 	/// What the pack may do in a project.
 	#[serde(default)]
 	pub permissions: Permissions,
+	/// Other packs this one builds on, each with the versions it accepts in Cargo's syntax, such as
+	/// `"@acme/base" = "^1.2"`. A key is `@namespace/pack`, a pack in a namespace of the project's `sources`, or
+	/// `official:<name>`, a pack built into cuilo. When the pack loads or updates, cuilo keeps the version
+	/// `cuilo.lock` has while every pack's range accepts it, else takes the highest one that does, and records it in
+	/// `cuilo.lock`. Pieces can then require their pieces, e.g. `requires = ["@acme/base/button"]`.
+	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+	pub requires: BTreeMap<PackRef, VersionRange>,
 	/// Code changes applied when an update crosses a version.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub migrations: Vec<Migration>,
@@ -242,6 +281,11 @@ pub struct PieceTranslation {
 	/// `status-badge`."``. Each must name an input of the piece that has a `description`.
 	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
 	pub inputs: BTreeMap<String, String>,
+	/// Step texts in this locale, by the step's `id`, e.g. ``mount-routes = "Monta las rutas con
+	/// `app.route(…)`."``; may contain examples, which are replaced as in the English text. Each must name a step
+	/// of the piece.
+	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+	pub steps: BTreeMap<Name, String>,
 }
 
 /// A change to project code made when an update crosses `to`, shown in the plan like any other change.
@@ -319,16 +363,42 @@ pub struct PieceManifest {
 	/// cuilo applies the step's own patches.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub steps: Vec<Step>,
-	/// Pieces of the same pack this one builds on; added first when the project lacks them.
+	/// Pieces this one builds on, added first when the project lacks them: a piece of the same pack, e.g.
+	/// `error`, or of a pack in `[requires]` of `pack.toml`, e.g. `@acme/base/button`.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
-	pub requires: Vec<Name>,
+	pub requires: Vec<PieceRef>,
 	/// Packages the generated code imports.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub dependencies: Vec<Dependency>,
-	/// The piece's description and input descriptions in other languages, by locale, e.g.
+	/// The piece's description, input descriptions and steps in other languages, by locale, e.g.
 	/// `[translations.es-mx]`. Readers in that locale see them, and the English text where they give none.
 	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
 	pub translations: BTreeMap<Locale, PieceTranslation>,
+}
+
+impl PieceManifest {
+	/// The inputs that apply to `variant`, the one the piece renders with, by name.
+	pub fn inputs_for<'a>(&'a self, variant: Option<&'a Name>) -> impl Iterator<Item = (&'a String, &'a Input)> {
+		self.inputs.iter().filter(move |(_, input)| input.applies_to(variant))
+	}
+
+	/// `step`'s text for a reader in `locale`: the translation [`Locale::best_match`] picks among those that give
+	/// this step, else the English text.
+	#[must_use]
+	pub fn step_text<'a>(&'a self, step: &'a Step, locale: Option<&Locale>) -> &'a str {
+		let (Some(locale), Some(id)) = (locale, &step.id) else {
+			return &step.text;
+		};
+		let translated = self
+			.translations
+			.iter()
+			.filter(|(_, translation)| translation.steps.contains_key(id))
+			.map(|(locale, _)| locale);
+		locale
+			.best_match(translated)
+			.and_then(|chosen| self.translations.get(chosen)?.steps.get(id))
+			.map_or(&step.text, String::as_str)
+	}
 }
 
 /// What a piece is for.
@@ -359,9 +429,14 @@ pub enum Input {
 		/// Text in the templates that this input replaces.
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		example: Option<String>,
-		/// Value used when none is given.
+		/// Value used when none is given: a text, or one derived from another input, e.g. `{ from = "name",
+		/// transform = "plural" }`.
 		#[serde(default, skip_serializing_if = "Option::is_none")]
-		default: Option<String>,
+		default: Option<StringDefault>,
+		/// Variants it applies to, e.g. `["compose", "compose-multiplatform"]`; empty for every variant. Only the
+		/// chosen variant's inputs are asked for, checked and recorded in `cuilo.lock`.
+		#[serde(default, skip_serializing_if = "Vec::is_empty")]
+		variants: Vec<Name>,
 	},
 	/// `true` or `false`, for conditions.
 	Bool {
@@ -377,6 +452,9 @@ pub enum Input {
 		/// Condition on the project's stack that gives the default instead, e.g. `stack.vitest`.
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		default_when: Option<String>,
+		/// Variants it applies to; empty for every variant.
+		#[serde(default, skip_serializing_if = "Vec::is_empty")]
+		variants: Vec<Name>,
 	},
 	/// One of a fixed set of choices, for conditions.
 	Enum {
@@ -391,6 +469,9 @@ pub enum Input {
 		/// Value used when none is given.
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		default: Option<String>,
+		/// Variants it applies to; empty for every variant.
+		#[serde(default, skip_serializing_if = "Vec::is_empty")]
+		variants: Vec<Name>,
 	},
 	/// A whole number.
 	Number {
@@ -412,6 +493,9 @@ pub enum Input {
 		/// Largest allowed value.
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		max: Option<i64>,
+		/// Variants it applies to; empty for every variant.
+		#[serde(default, skip_serializing_if = "Vec::is_empty")]
+		variants: Vec<Name>,
 	},
 }
 
@@ -424,6 +508,111 @@ impl Input {
 			| Self::Bool { description, .. }
 			| Self::Enum { description, .. }
 			| Self::Number { description, .. } => description.as_deref(),
+		}
+	}
+
+	/// The variants it applies to; empty for every variant.
+	#[must_use]
+	pub fn variants(&self) -> &[Name] {
+		match self {
+			Self::String { variants, .. }
+			| Self::Bool { variants, .. }
+			| Self::Enum { variants, .. }
+			| Self::Number { variants, .. } => variants,
+		}
+	}
+
+	/// Whether it applies to `variant`, the one the piece renders with; `None` for a piece without variants.
+	#[must_use]
+	pub fn applies_to(&self, variant: Option<&Name>) -> bool {
+		let variants = self.variants();
+		variants.is_empty() || variant.is_some_and(|variant| variants.contains(variant))
+	}
+
+	/// The default derived from another input, if it has one.
+	#[must_use]
+	pub fn derived_default(&self) -> Option<&DerivedDefault> {
+		match self {
+			Self::String {
+				default: Some(StringDefault::Derived(derived)),
+				..
+			} => Some(derived),
+			_ => None,
+		}
+	}
+}
+
+/// A string input's default: a text, or a value derived from another input.
+///
+/// Written as a string for a text and as `{ from = "<input>", transform = "<transform>" }` for a derived value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum StringDefault {
+	/// This text.
+	Text(String),
+	/// Another input's value with a transform applied.
+	Derived(DerivedDefault),
+}
+
+impl<'de> Deserialize<'de> for StringDefault {
+	fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+		struct DefaultVisitor;
+
+		impl<'de> serde::de::Visitor<'de> for DefaultVisitor {
+			type Value = StringDefault;
+
+			fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+				f.write_str("a text, or `{ from = \"<input>\", transform = \"plural\" }`")
+			}
+
+			fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<StringDefault, E> {
+				Ok(StringDefault::Text(text.to_owned()))
+			}
+
+			fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<StringDefault, A::Error> {
+				DerivedDefault::deserialize(serde::de::value::MapAccessDeserializer::new(map)).map(StringDefault::Derived)
+			}
+		}
+
+		deserializer.deserialize_any(DefaultVisitor)
+	}
+}
+
+/// A default derived from another input's value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DerivedDefault {
+	/// The input whose value it starts from, e.g. `name`: another string input of the piece, with no derived
+	/// default of its own, that applies to every variant this one does.
+	pub from: String,
+	/// What is done to that value.
+	pub transform: Transform,
+}
+
+/// A change made to one input's value to give another's default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Transform {
+	/// The English plural of the last word, keeping its case and the rest of the value: `blog-post` →
+	/// `blog-posts`, `Category` → `Categories`, `box` → `boxes`, `person` → `people`. Words that are already
+	/// plural or have no plural, like `news`, stay as they are.
+	Plural,
+}
+
+impl Transform {
+	/// `value` transformed.
+	#[must_use]
+	pub fn apply(self, value: &str) -> String {
+		match self {
+			Self::Plural => super::plural(value),
+		}
+	}
+
+	/// The transform as `piece.toml` writes it.
+	#[must_use]
+	pub fn as_str(self) -> &'static str {
+		match self {
+			Self::Plural => "plural",
 		}
 	}
 }
@@ -441,8 +630,9 @@ pub struct Variant {
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub files: Option<String>,
 	/// Output folder instead of the piece's `target`, e.g. `lib/ui` for Flutter. A list gives alternatives in order
-	/// of preference, none of them the root: the first folder the project has is used, or the first alternative when
-	/// it has none, e.g. `["shared", "composeApp"]`.
+	/// of preference, none of them the root: the first folder the project has is used, a Gradle module applying a
+	/// plugin of the variant's `framework` first, or the first alternative when it has none, e.g.
+	/// `["shared", "composeApp"]`.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub target: Option<Targets>,
 }
@@ -496,6 +686,10 @@ impl Fact {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Step {
+	/// Names the step for its translations, e.g. `mount-routes`; lowercase letters, digits and `-`, unique in the
+	/// piece. A step needs one to be translated.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub id: Option<Name>,
 	/// The next step shown after `cuilo add`, e.g. ``Mount the routes with `app.route("/example-items", routes)`.``;
 	/// may contain examples.
 	pub text: String,
@@ -630,6 +824,38 @@ pub enum PatchSpec {
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		when: Option<String>,
 	},
+	/// Adds declarations and statements to a CSS block, creating it and the blocks around it when missing, and
+	/// keeping the properties and statements the block already has.
+	CssBlock {
+		/// Project CSS file to edit, or a list of alternatives in order of preference: the first one the project
+		/// has is used. A step's patches, or the piece's own, that share a file must list the same alternatives in
+		/// the same order. May contain examples.
+		file: Files,
+		/// Headers of the block and of the blocks around it, outermost first, e.g. `["@layer base", "h1"]`. Empty
+		/// or left out for the top level, where only `@` statements go: `@import`s after the file's leading imports,
+		/// others after its leading statements.
+		#[serde(default, skip_serializing_if = "Vec::is_empty")]
+		block: Vec<String>,
+		/// Declarations and statements in order, without the `;`, e.g. `"font-size: var(--text-2xl)"` or
+		/// `"@apply border-border"`.
+		declarations: Vec<String>,
+		/// Condition that keeps the patch.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		when: Option<String>,
+	},
+	/// Adds variables to an env example file such as `.env.example`, keeping those it already sets; files that
+	/// may hold secrets, such as `.env` or `.env.local`, are refused.
+	Env {
+		/// The example file, or a list of alternatives in order of preference: the first one the project has is
+		/// used. Its name must end in `.example`, `.sample`, `.template` or `.dist`. A step's patches, or the
+		/// piece's own, that share a file must list the same alternatives in the same order. May contain examples.
+		file: Files,
+		/// Example values by variable name, e.g. `APP_URL = "http://localhost:3000"`.
+		vars: BTreeMap<String, String>,
+		/// Condition that keeps the patch.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		when: Option<String>,
+	},
 }
 
 impl PatchSpec {
@@ -637,7 +863,11 @@ impl PatchSpec {
 	#[must_use]
 	pub fn file(&self) -> &Files {
 		match self {
-			Self::Anchor { file, .. } | Self::Import { file, .. } | Self::CssVars { file, .. } => file,
+			Self::Anchor { file, .. }
+			| Self::Import { file, .. }
+			| Self::CssVars { file, .. }
+			| Self::CssBlock { file, .. }
+			| Self::Env { file, .. } => file,
 		}
 	}
 
@@ -645,7 +875,11 @@ impl PatchSpec {
 	#[must_use]
 	pub fn when(&self) -> Option<&str> {
 		match self {
-			Self::Anchor { when, .. } | Self::Import { when, .. } | Self::CssVars { when, .. } => when.as_deref(),
+			Self::Anchor { when, .. }
+			| Self::Import { when, .. }
+			| Self::CssVars { when, .. }
+			| Self::CssBlock { when, .. }
+			| Self::Env { when, .. } => when.as_deref(),
 		}
 	}
 }
@@ -842,7 +1076,7 @@ impl JsonSchema for Targets {
 					"type": "string"
 				},
 				{
-					"description": "Alternatives in order of preference, none of them the root: the first folder the project has is used, and the first alternative when it has none, e.g. `[\"shared\", \"composeApp\"]` for the two layouts of Compose Multiplatform. `cuilo.lock` records the folder used, so updates keep it.",
+					"description": "Alternatives in order of preference, none of them the root: the first folder the project has is used, a Gradle module applying a plugin of the variant's `framework` first, and the first alternative when it has none, e.g. `[\"shared\", \"composeApp\"]` for the two layouts of Compose Multiplatform. `cuilo.lock` records the folder used, so updates keep it.",
 					"type": "array",
 					"items": { "type": "string" },
 					"minItems": 1
@@ -952,6 +1186,129 @@ mod tests {
 		for invalid in ["", "e", "espa", "es-MX", "es_mx", "es-", "-mx", "es-m", "es-abcdefghi"] {
 			assert!(Locale::new(invalid).is_err(), "{invalid}");
 		}
+	}
+
+	#[test]
+	fn locale_from_posix_should_read_the_language_and_territory() {
+		for (setting, expected) in [
+			("es_MX.UTF-8", Some("es-mx")),
+			("es_MX", Some("es-mx")),
+			("pt_BR@latin", Some("pt-br")),
+			("sr_RS.UTF-8@latin", Some("sr-rs")),
+			("es", Some("es")),
+			("C", None),
+			("C.UTF-8", None),
+			("POSIX", None),
+			("", None),
+			("not a locale", None),
+		] {
+			assert_eq!(
+				Locale::from_posix(setting).as_ref().map(Locale::as_str),
+				expected,
+				"{setting}"
+			);
+		}
+	}
+
+	fn locales(tags: &[&str]) -> Vec<Locale> {
+		tags.iter().map(|tag| Locale::new(tag).unwrap()).collect()
+	}
+
+	#[test]
+	fn best_match_should_prefer_the_same_tag_then_the_language_then_its_first_region() {
+		let best = |reader: &str, available: &[&str]| {
+			let available = locales(available);
+			Locale::new(reader)
+				.unwrap()
+				.best_match(&available)
+				.map(ToString::to_string)
+		};
+
+		assert_eq!(best("es-mx", &["es-mx"]).as_deref(), Some("es-mx"));
+		assert_eq!(best("es", &["es-mx"]).as_deref(), Some("es-mx"));
+		assert_eq!(best("es-ar", &["es-mx", "pt-br"]).as_deref(), Some("es-mx"));
+		assert_eq!(best("es-ar", &["es-mx", "es"]).as_deref(), Some("es"));
+		assert_eq!(best("es-mx", &["es-es", "es-mx", "es"]).as_deref(), Some("es-mx"));
+		assert_eq!(best("es", &["es-mx", "es-ar"]).as_deref(), Some("es-ar"));
+		assert_eq!(best("pt-br", &["es-mx"]), None);
+		assert_eq!(best("en-us", &[]), None);
+	}
+
+	#[test]
+	fn step_text_should_use_the_best_translation_of_that_step_or_the_english_text() {
+		let manifest: PieceManifest = toml::from_str(
+			"schema_version = 1\nname = \"x\"\ntarget = \"src\"\n\
+			 [translations.es-mx.steps]\nmount = \"Monta las rutas.\"\n\
+			 [[steps]]\nid = \"mount\"\ntext = \"Mount the routes.\"\n\
+			 [[steps]]\nid = \"wire\"\ntext = \"Wire it.\"\n\
+			 [[steps]]\ntext = \"Restart.\"\n",
+		)
+		.unwrap();
+		let text = |step: usize, locale: Option<&str>| {
+			let locale = locale.map(|locale| Locale::new(locale).unwrap());
+			manifest.step_text(&manifest.steps[step], locale.as_ref()).to_owned()
+		};
+
+		assert_eq!(text(0, Some("es-mx")), "Monta las rutas.");
+		assert_eq!(text(0, Some("es")), "Monta las rutas.");
+		assert_eq!(text(0, Some("pt-br")), "Mount the routes.");
+		assert_eq!(text(0, None), "Mount the routes.");
+		assert_eq!(text(1, Some("es-mx")), "Wire it.");
+		assert_eq!(text(2, Some("es-mx")), "Restart.");
+	}
+
+	#[test]
+	fn string_default_should_be_a_text_or_derived_from_another_input() {
+		let manifest: PieceManifest = toml::from_str(
+			"schema_version = 1\nname = \"x\"\ntarget = \"src\"\n\
+			 [inputs.module]\ntype = \"string\"\ndefault = \"example.com/app\"\n\
+			 [inputs.plural]\ntype = \"string\"\ndefault = { from = \"name\", transform = \"plural\" }\n",
+		)
+		.unwrap();
+		let plural = &manifest.inputs["plural"];
+
+		assert_eq!(
+			plural.derived_default(),
+			Some(&DerivedDefault {
+				from: "name".to_owned(),
+				transform: Transform::Plural
+			})
+		);
+		assert_eq!(manifest.inputs["module"].derived_default(), None);
+		assert_eq!(
+			serde_json::to_value(plural).unwrap()["default"],
+			serde_json::json!({"from": "name", "transform": "plural"})
+		);
+		assert_eq!(
+			serde_json::to_value(&manifest.inputs["module"]).unwrap()["default"],
+			"example.com/app"
+		);
+		let wrong = toml::from_str::<PieceManifest>(
+			"schema_version = 1\nname = \"x\"\ntarget = \"src\"\n[inputs.plural]\ntype = \"string\"\ndefault = 3\n",
+		)
+		.unwrap_err();
+		assert!(wrong.to_string().contains("a text, or `{ from"), "{wrong}");
+	}
+
+	#[test]
+	fn inputs_for_should_leave_out_the_inputs_of_other_variants() {
+		let manifest: PieceManifest = toml::from_str(
+			"schema_version = 1\nname = \"x\"\ntarget = \"src\"\n\
+			 [inputs.name]\ntype = \"string\"\n\
+			 [inputs.package]\ntype = \"string\"\nvariants = [\"compose\"]\n",
+		)
+		.unwrap();
+		let names = |variant: Option<&str>| {
+			let variant = variant.map(|variant| Name::new(variant).unwrap());
+			manifest
+				.inputs_for(variant.as_ref())
+				.map(|(name, _)| name.clone())
+				.collect::<Vec<_>>()
+		};
+
+		assert_eq!(names(Some("compose")), ["name", "package"]);
+		assert_eq!(names(Some("svelte")), ["name"]);
+		assert_eq!(names(None), ["name"]);
 	}
 
 	#[test]

@@ -19,12 +19,14 @@ type = "string"
 description = "App name: the SwiftUI app folder or the Flutter package."
 example = "ExampleApp"
 default = "app"
+variants = ["flutter", "swiftui-package", "swiftui"]
 
 [inputs.package]
 type = "string"
-description = "Kotlin package for Jetpack Compose."
+description = "Kotlin package for Jetpack Compose and Compose Multiplatform."
 example = "com.example.app"
 default = "com.example.app"
+variants = ["compose-multiplatform", "compose"]
 
 [translations.es-mx]
 description = "Un grupo pequeño de átomos con una sola tarea, como un campo con su etiqueta."
@@ -33,7 +35,12 @@ description = "Un grupo pequeño de átomos con una sola tarea, como un campo co
 name = "Nombre del componente, p. ej. `search-field`."
 tests = "Agrega un archivo de pruebas; se activa por defecto cuando el proyecto puede correrlo."
 app = "Nombre de la app: la carpeta de la app de SwiftUI o el paquete de Flutter."
-package = "Paquete de Kotlin para Jetpack Compose."
+package = "Paquete de Kotlin para Jetpack Compose y Compose Multiplatform."
+
+[translations.es-mx.steps]
+declare-module = "Declara el módulo con `pub mod example_molecule;` en `src/ui/molecules/mod.rs`, que `src/ui/mod.rs` declara con `pub mod molecules;`."
+run-tests-with-robolectric = "Para que las pruebas corran en la JVM con Robolectric: en `app/build.gradle.kts`, agrega `org.robolectric:robolectric` y `androidx.compose.ui:ui-test-junit4`, con el BOM de Compose, a `testImplementation` y `androidx.compose.ui:ui-test-manifest` a `debugImplementation`, y define `testOptions.unitTests.isIncludeAndroidResources = true`."
+run-tests-on-the-jvm = "Para que las pruebas corran en el target de la JVM: agrega `org.jetbrains.compose.ui:ui-test` y `compose.desktop.currentOs` a las dependencias de `jvmTest` del módulo donde está la pieza, `shared` o `composeApp`."
 
 [[variants]]
 name = "angular"
@@ -149,15 +156,18 @@ path = "Tests/ExampleAppTests/UI/Molecules/ExampleMoleculeTests.swift"
 when = "tests"
 
 [[steps]]
+id = "declare-module"
 text = "Declare the module with `pub mod example_molecule;` in `src/ui/molecules/mod.rs`, which `src/ui/mod.rs` declares with `pub mod molecules;`."
 variants = ["leptos", "dioxus", "yew"]
 
 [[steps]]
+id = "run-tests-with-robolectric"
 text = "Let the tests run on the JVM with Robolectric: in `app/build.gradle.kts`, add `org.robolectric:robolectric` and `androidx.compose.ui:ui-test-junit4`, with the Compose BOM, to `testImplementation` and `androidx.compose.ui:ui-test-manifest` to `debugImplementation`, and set `testOptions.unitTests.isIncludeAndroidResources = true`."
 variants = ["compose"]
 when = "tests"
 
 [[steps]]
+id = "run-tests-on-the-jvm"
 text = "Let the tests run on the JVM target: add `org.jetbrains.compose.ui:ui-test` and `compose.desktop.currentOs` to the `jvmTest` dependencies of the module the piece is in, `shared` or `composeApp`."
 variants = ["compose-multiplatform"]
 when = "tests"
@@ -165,7 +175,7 @@ when = "tests"
 [[dependencies]]
 ecosystem = "npm"
 name = "vitest"
-version = "^4.0"
+version = "^5.1"
 dev = true
 variants = ["qwik", "solid", "astro", "svelte", "vue", "react", "lit"]
 when = "tests"

@@ -40,6 +40,15 @@ impl Stack {
 		self.0.get(&fact).into_iter().flatten().map(String::as_str)
 	}
 
+	/// Every fact that has values, in the order [`Fact`] declares them, with its values in order.
+	pub fn facts(&self) -> impl Iterator<Item = (Fact, &BTreeSet<String>)> {
+		self
+			.0
+			.iter()
+			.filter(|(_, values)| !values.is_empty())
+			.map(|(fact, values)| (*fact, values))
+	}
+
 	/// Whether every requirement holds.
 	#[must_use]
 	pub fn satisfies(&self, requirements: &BTreeMap<Fact, String>) -> bool {

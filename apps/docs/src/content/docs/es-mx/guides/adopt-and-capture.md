@@ -87,9 +87,10 @@ capture card into packs/local
 
 Sin `--name`, la pieza no tiene la entrada `name` y genera los archivos tal como están.
 
-El plan solo escribe dentro de la carpeta del pack, `packs/local` por defecto. `--pack-dir` elige otra carpeta, y `--pack` le da nombre a un pack nuevo (`local` por defecto). Un `pack.toml` nuevo empieza en la versión `0.1.0` y puede escribir en la carpeta que comparten los archivos:
+El plan solo escribe dentro de la carpeta del pack, `packs/local` por defecto. `--pack-dir` elige otra carpeta, y `--pack` le da nombre a un pack nuevo (`local` por defecto). Un `pack.toml` nuevo empieza en la versión `0.1.0` y puede escribir en la carpeta que comparten los archivos. Su primera línea, como la de la pieza, le indica a los editores el [esquema JSON](/es-mx/reference/schemas/) de tu versión de cuilo:
 
 ```toml
+#:schema https://cuilo.dev/schemas/v<version>/pack.schema.json
 schema_version = 1
 name = "local"
 version = "0.1.0"

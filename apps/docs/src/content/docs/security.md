@@ -28,8 +28,12 @@ Some paths no pack may write, even when it declares them:
 - `.git`, the project's Git folder
 - `.cuilo`, cuilo's own state
 - `cuilo.lock`, the lockfile
+- `cuilo.policy.toml`, the [team policy](/guides/team-policies/), in any folder
+- `cuilo.json` and `cuilo.toml`, the project config, in any folder, since team policies trust the namespaces it maps
 
-These stay forbidden in any letter case, such as `.GIT/config` or `Cuilo.LOCK`, and under another name the disk gives the same entry, such as a Windows short name like `GIT~1` or a hard link to the lockfile.
+A [registry item](/packs/registry-items/#environment-variables) also cannot place a file at `.env`, `.env.local`, `.envrc` or any other env file but the four example files its `envVars` go into, in any folder and any letter case; cuilo refuses the item.
+
+These stay forbidden in any letter case, such as `.GIT/config` or `Cuilo.LOCK`, also with letters a disk folds into ASCII ones, such as `cuilo.jſon`, which macOS opens as `cuilo.json`, or a dotted `İ`. They also stay forbidden under another name the disk gives the same entry, such as a Windows short name like `GIT~1` or a hard link to the lockfile or to a `cuilo.json` in any folder.
 
 ## Risky paths
 
@@ -70,6 +74,7 @@ The copy is kept private:
 
 - Copies live in the `verify` folder of your cuilo cache. On Unix, each copy can be opened only by you.
 - cuilo refuses a cache folder that other users can open, and one inside a folder every user can write to, such as `/tmp`. The checks' tools, such as Cargo, read config files from the folders above them. Set `CUILO_CACHE_DIR` to a folder of your own if you need to.
+- Every cuilo command, `cuilo mcp` and `cuilo rpc` refuse a relative `CUILO_CACHE_DIR`, which would put the cache inside the folder cuilo runs in, such as a project, whose files an MCP client's config could point it at.
 - The copy leaves out `.git`, `.cuilo`, build output and caches. `node_modules`, `.venv` and `venv` are linked, not copied, so a plan that writes into them is refused.
 - Each copy is removed when the verification ends. A copy that an interrupted run left behind is removed by a later verification once it is 24 hours old.
 
@@ -79,7 +84,7 @@ The copy is not a sandbox. The checks run as you, with your environment variable
 
 ## Project trust
 
-Formatters and fixing linters that come from the project, or whose config can run code, run only in projects you trust. That covers ESLint, Biome, Prettier, oxfmt, dprint, Ruff and Black, plus the `--verify` checks. rustfmt and gofmt need trust too: they come from your system, but project files can choose which one runs, as `rust-toolchain.toml` does for rustup.
+Formatters and fixing linters that come from the project, or whose config can run code, run only in projects you trust. That covers ESLint, Biome, Prettier, oxfmt, dprint, Ruff and Black, plus the `--verify` checks and the package managers that `--install` runs, which can run the project's `.pnpmfile.cjs`, `yarnPath`, Gemfile, `setup.py` or composer scripts. rustfmt and gofmt need trust too: they come from your system, but project files can choose which one runs, as `rust-toolchain.toml` does for rustup.
 
 - `cuilo add` asks once per project and remembers your answer.
 - `cuilo trust` trusts the project without asking. `cuilo trust --revoke` stops trusting it and remembers that answer. Runs with `--no-input`, `--json` and MCP sessions never ask, so they rely on this command.
@@ -91,9 +96,18 @@ Formatters and fixing linters that come from the project, or whose config can ru
 
 The [formatters and trust guide](/guides/formatters-and-trust/) has the details.
 
+## Your own tools
+
+ast-grep, which runs a pack's `ast_grep` migrations, the external patchers in your [user config](/reference/user-config/), and the Node or Deno that converts [registry items' TypeScript](/packs/registry-items/#javascript-projects) are programs you choose, not the project's. In any project, trusted or not, cuilo keeps the project from steering them:
+
+- They run in your cuilo cache folder, never in the project. So a one-off runner such as `bunx @ast-grep/cli` or `npx` can't pick up a package from the project's `node_modules`. On macOS and Linux, cuilo refuses a cache folder inside a folder every user can write to, such as `/tmp`, because those runners look for packages in the folders above them.
+- cuilo finds the program in an absolute `PATH` folder, or takes the full path you give. A relative path, such as `./node_modules/.bin/ast-grep`, is refused. On `PATH`, cuilo skips every folder and program inside the project, including links that lead into it, so a `node_modules/.bin/ast-grep` that `npx`, `pnpm exec` or direnv put first never runs. Install the tool outside the project, or give its full path in your user config.
+- They get only the environment variables that locate programs, your home, temporary and cache folders, your language, proxies and certificates, and the homes of package managers and Node.js version managers. Variables such as `NODE_OPTIONS`, `npm_config_*`, tokens and `CUILO_*` never reach them.
+- ast-grep gets an empty config of cuilo's own through `--config`, and the rule as a file. Both sit in a throwaway folder that only you can open, removed when ast-grep finishes. ast-grep never reads a project's `sgconfig.yml`, so the project's `customLanguages` can't load a library and its `utilDirs` can't change what a rule matches. The file to migrate still goes through stdin, and ast-grep never writes to the project.
+
 ## Signatures and signer pinning
 
-A pack can be signed with [minisign](https://jedisct1.github.io/minisign/). The signature covers the one-line message `cuilo pack <name> <version> <digest>` and lives in `pack.minisig` at the pack root. You choose which keys to trust in the `[signing]` table of your user config:
+A pack can be signed with [minisign](https://jedisct1.github.io/minisign/). The signature covers the one-line message `cuilo pack <name> <version> <digest>` and lives in `pack.minisig` at the pack root, or, for a tarball, in the [`.minisig` file beside it](/packs/signing/#signatures-beside-a-tarball). You choose which keys to trust in the `[signing]` table of your user config:
 
 ```toml
 [signing]
@@ -102,17 +116,32 @@ keys = { acme = "RWQ…" }       # minisign public keys
 revoked = ["1C3B7AE36BE79191"] # key ids refused even when the signature is valid
 ```
 
-- These are always refused: a `pack.minisig` that is not a minisign signature, a signature by a revoked key, and a signature by a trusted key that does not match the pack's files. Revoked keys come from your `revoked` list and from a list built into cuilo.
+- These are always refused: a `pack.minisig` that is not a minisign signature, a signature by a revoked key, and a signature by a trusted key that does not match the pack's files. Revoked keys come from your `revoked` list, from a list built into cuilo, and from the [list the cuilo project publishes](/packs/signing/#revoke-a-key) at `https://dl.cuilo.dev/revoked-keys.txt`, which cuilo downloads at most once a day when a command loads a signed pack that is not official.
+- A published list counts only when the cuilo release key signs it, with the signed comment `cuilo revoked-keys <serial> <YYYY-MM-DD>`, the day it was signed. cuilo refuses a list that is older than its copy or than the list built into it, by serial and then by that day; that revokes other keys under the same serial; or that leaves out a key either revokes. So replaying an older signed list can't take a revocation back, not even into an empty cache. A download that doesn't verify never replaces the copy, and cuilo warns about it. Offline, the copy and the built-in list still apply, and cuilo warns once the copy is more than a week old.
+- Every release signs the list again, so cuilo warns when the newest list it has was signed more than 90 days ago: a host that keeps serving an old copy is noticed. A cache file that says cuilo checked later than now counts as stale, and two cuilo commands refreshing at once never put an older list back.
+- `CUILO_REVOCATIONS_URL` and `CUILO_REVOCATIONS_KEY` add another list, kept apart from the official one, which cuilo still downloads; it can only add revoked keys, never remove the official list's. cuilo reads them from the environment it starts in, never from project files it reads, so whoever starts cuilo sets them, an [MCP config](#environment-variables) included. In `cuilo mcp` and `cuilo rpc`, the warnings come with the response as `notes`, so the agent can tell you.
 - An unsigned pack, or one signed by a key you have not trusted, loads only when `require` is off. It then counts as unsigned.
+- A pack from a [namespace written with `@*`](/packs/sources/#namespace), such as `"@acme": "gh:acme/packs@*"`, must be signed by a key you trust even when `require` is off. cuilo picks the newest version tag there, so without a signature anyone who can push a tag to that repository could choose the code you get. The pack there must also have the name you ask for: `@acme/cards` takes only a pack named `cards`, so a tag cannot hand you another pack, signed by a key you trust for that one. This covers `cuilo pack add`, `cuilo update` and packs that another pack requires through the namespace. A namespace pinned to one tag, such as `gh:acme/packs@v1.2.0`, still takes unsigned packs.
 - Two trusted keys with the same key id are a config error.
 - The lockfile records the whole public key that verified each pack, not only its key id. A later version signed by another key, or not signed, is refused.
 - Official packs ship inside cuilo and need no signature.
 
 See [Sign a pack](/packs/signing/).
 
+## GitHub attestations
+
+With `--require-attestation`, `signing.attestations` in your user config or `packs.attestations` in a team policy, every pack except official ones must come from a release tarball of a GitHub repository with a GitHub attestation from that repository, the one the workflow of `cuilo pack ci` makes. See [Require GitHub attestations](/packs/signing/#require-github-attestations).
+
+- cuilo runs `gh attestation verify <tarball> --repo <owner>/<repo> --source-ref refs/tags/<tag> --hostname github.com --format json` before it reads the tarball, and takes the pack only when an attestation from that repository, made on that tag, names the tarball's SHA-256 and names the repository as its source. The repository and the tag come from the tarball's URL, the `gh:` source or the namespace, never from the pack.
+- `gh` runs as your other tools do: found on `PATH` outside the project, from your cuilo cache folder, with the tarball in a throwaway folder that only you can open. Its environment is the minimal one above, plus only `GH_TOKEN`, `GITHUB_TOKEN`, `GH_CONFIG_DIR` and `DBUS_SESSION_BUS_ADDRESS`, which its keyring on Linux needs, and cuilo sets `GH_PROMPT_DISABLED=1` and `GH_NO_UPDATE_NOTIFIER=1`. It is stopped after two minutes.
+- A folder, a `git:` source, a registry item and a tarball outside GitHub releases are refused before anything downloads, and every release tarball is refused when `gh` is missing. A tarball whose attestation fails is never cached.
+- A `gh:` source in a folder loads the release tarball of the pack that folder names, `packs/<name>`, which must hold the pack `<name>`; any other folder is refused.
+- `cuilo.lock` records the attesting repository, and only for a pack loaded where an attestation was required. That version loads again only with its attestation, and later versions need one from the same repository, whatever the flags say. cuilo keeps the release tarball in its cache, but `gh` verifies it again every time the pack loads: nothing in the cache counts as verified, so a cache someone else can write can't make a pack count as attested, and neither can editing `cuilo.lock`. Everyone who loads an attested pack needs `gh`.
+- The rule holds in the CLI, the MCP and RPC servers, `cuilo update`, `cuilo adopt`, and the packs a pack requires; every plan checks `packs.attestations` again, and `cuilo pack capture` notes it for the pack it writes.
+
 ## Lockfile digests
 
-`cuilo.lock` records each pack's source and the SHA-256 digest of its files. The signature file is not part of the digest.
+`cuilo.lock` records each pack's source and the SHA-256 digest of its files. The signature file is not part of the digest. A [registry item](/packs/registry-items/#update-an-item)'s pack is pinned by the items cuilo downloaded instead: cuilo builds it in each project, so its files differ between machines, but every machine gets the same items. A pinned one builds only from cached items that still hash to the pin, or from downloaded ones that do.
 
 - A pinned pack loads from the cache, offline.
 - A source that now serves different files for the same pin is refused.
@@ -124,6 +153,27 @@ Official packs are the exception: they ship with cuilo, so a newer cuilo brings 
 ## Reserved official names
 
 The official pack names, `ui` and `backend`, are reserved. A pack from any other source that uses one of them is refused, so a download cannot stand in for an official pack.
+
+## Team policies
+
+A `cuilo.policy.toml` at the project root sets limits that every plan must keep: where packs come from, who signed them, their licenses, the paths they write, patches, new packages and migrations, and packages no piece may add. See [Team policies](/guides/team-policies/).
+
+- A plan that breaks a rule shows every violation, and nothing applies it. The exit code is `3`, also with `--dry-run`, and no flag overrides a policy. Over MCP, `apply_plan` and `verify_plan` refuse such a plan.
+- cuilo downloads nothing from a source that `packs.sources` leaves out, including the packs a pack requires and the tags of a namespace. When the policy can't be read, such as an org policy that can't be reached, cuilo loads none of the packs the lockfile pins, and every command that needs the policy fails with its error.
+- The keys in `packs.signers` verify signatures even when your user config does not trust them. Revoked keys stay refused.
+- A project's policy can extend an org policy pinned by its SHA-256. A download with another hash is refused, and the cached copy's hash is checked on every read. A project policy that tries to loosen one of the org's rules is refused with an error that names it.
+- No pack or patch writes `cuilo.policy.toml`, `cuilo.json` or `cuilo.toml`, so no pack can point a namespace the policy trusts somewhere else. Protect them with CODEOWNERS, `cuilo.json` above all when the policy lists a namespace such as `@acme`.
+
+## Community directory
+
+The [community directory](/packs/directory/) lists packs hosted elsewhere; it never hosts their code. Its CI merges a listing pull request on its own only when every check passes, and a person reviews the rest. The directory repository's `SECURITY.md` has the full threat model of its workflows.
+
+- Every version a listing points to must be signed by the key the listing pins, and by no other. A listing's key changes only with the maintainer's review, and a new key drops a Reviewed pack to Signed until it is reviewed again.
+- Only the people a listing names as maintainers on the base branch change it without a review; a new listing must come from the GitHub owner of its source, or a public member of that organization, and use that owner as its namespace. Pack names are unique, and the official ones are reserved.
+- `<namespace>/<name>` loads the exact tarball the directory verified: its digest is pinned, and its listed key is trusted for that pack alone. Packs that no one reviewed load only with `--tier signed` or, in a terminal, after you agree; scripts, agents and MCP get Reviewed packs only. A team policy with `packs.reviewed_only` blocks every other pack.
+- A pack the directory removes, or lists with another key, stops verifying in the projects that added it. The directory is how a listing is revoked.
+- cuilo reads the index from `raw.githubusercontent.com` over HTTPS, keeps it for an hour and uses a copy up to a week old when the directory cannot be reached. Each index URL has its own copy, so one read from `CUILO_DIRECTORY_URL` never stands in for the community directory's. cuilo refuses an index whose text could hold markup, and cuilo.dev checks it again before it shows anything. cuilo.dev's copy buttons build commands only from pack and piece names and from examples that are one plain word, so no listing's text reaches your shell.
+- The directory's CI never runs code from a pull request with write access: an unprivileged job checks the listings with a release of cuilo whose signature the install script verifies, and only a separate job, started by that check, merges. It first checks with GitHub that the pull request changes nothing but listings, still has the commit that was checked, comes from a branch in its author's own repository or in the directory's, and that `main` is still where the check read it.
 
 ## Downloads and credentials
 
@@ -139,7 +189,7 @@ See [Pack sources](/packs/sources/).
 
 The journal in `.cuilo/history` is project state, and a cloned project can carry one. `cuilo undo` checks the last entry before it writes anything:
 
-- It refuses an entry that names `.git`, `.cuilo` or `cuilo.lock`, in any letter case or under another name for the same entry. cuilo never writes those paths, so it did not record that entry. `--force` does not override this. The error tells you to delete the entry from `.cuilo/history` if you did not create it.
+- It refuses an entry that names `.git`, `.cuilo`, `cuilo.lock`, `cuilo.policy.toml`, `cuilo.json` or `cuilo.toml`, in any letter case or under another name for the same entry. cuilo never writes those paths, so it did not record that entry. `--force` does not override this. The error tells you to delete the entry from `.cuilo/history` if you did not create it.
 - It refuses when a file holds neither what the transaction left there nor, for an interrupted transaction, what it found. `--force` overrides this, and the edits made since are lost.
 
 See the [history guide](/guides/history/).
@@ -164,11 +214,14 @@ Every channel installs the same binaries, built and attested by GitHub Actions:
 - The install scripts download over HTTPS only and follow no redirects. `install.sh` also requires TLS 1.2 or newer. `CUILO_REQUIRE_SIGNATURE=1` makes them refuse to install unless `minisign` checks the signature.
 - `cuilo upgrade` and automatic updates replace only copies the install script made. They replace the binary only when the release's `SHA256SUMS` carries a valid signature by the release key built into cuilo, and the binary matches its signed checksum. Automatic updates never move to an older release, and `cuilo upgrade` does only with `--version`.
 - For other global installs, `cuilo upgrade` runs the package manager that installed them, as a program with fixed arguments and never through a shell, and that package manager checks the download. It runs nothing for a copy from a one-off runner such as `npx`, or one in a project's `node_modules`. Automatic updates never run a package manager.
+- cuilo tells a global install by the folder its binary is in, and folder names can mislead. So before it runs a package manager, it asks that package manager where it installs: `npm root -g`, `pnpm root -g`, `bun pm bin -g`, `yarn global dir` or `brew --cellar`, and for cargo `CARGO_INSTALL_ROOT`, `CARGO_HOME` or `~/.cargo`. A copy outside that folder, such as one in a project folder named `yarn/global`, counts as the project's: `cuilo upgrade` says why and prints the command instead of running it.
 - The package manager runs in your cuilo cache folder, or your home folder when there is none, never in the folder you run `cuilo upgrade` from. So a cloned project's config, such as Yarn's `yarnPath`, a Cargo alias or `rust-toolchain.toml`, cannot steer it. On Windows, cuilo starts only a program it finds in an absolute `PATH` folder, never one in the current folder or next to cuilo.
 - `cargo binstall` never installs QuickInstall's builds, which the release key did not sign. cuilo's crate turns that fallback off, and `cuilo upgrade` also passes `--disable-strategies quick-install`.
-- The daily update check only reads which version is newest. `updates = "off"` in your user config, or `CUILO_UPDATES=off`, turns it off.
+- The daily update check only reads which version is newest, from the download host and from GitHub. `updates = "off"` in your user config, or `CUILO_UPDATES=off`, turns it off.
 - Each signature names its version and file, so a signature cannot be reused for another file or version.
 - The file that names the newest release is not signed, so a stable cuilo refuses a pre-release named there. Only `--version` moves a stable copy to a pre-release.
+- Whoever controls the download host could still name an older release, so updates stop, or a signed release that is not the newest. So before cuilo moves a copy without `--version`, it checks that file against GitHub's releases of `TuentyFaiv/cuilo`, with no token. The stable channel must name the release GitHub marks as latest. The pre-release channel must name the highest version among GitHub's 10 newest releases that are not drafts. When the two disagree about a newer release, cuilo stays where it is and names both, for example `cuilo stays at 2.0.0: dl.cuilo.dev/latest names 2.1.0, but GitHub's newest stable release is 2.0.5.` While GitHub only has a newer release than the file names, as it does while a release is published, the background check names both only once that has lasted a day.
+- When GitHub can't be reached, or refuses because its limit of 60 requests an hour without a token is used up, nothing moves: automatic updates install nothing and print why, and `cuilo upgrade` stops with an error. `cuilo upgrade --version <version>` still works, because you choose the version.
 - To see where a binary was built: `gh attestation verify $(command -v cuilo) --repo TuentyFaiv/cuilo`.
 
 Every release file is signed with this minisign key:
@@ -182,6 +235,10 @@ The checksums come from the same host as the binaries, so on their own they only
 :::
 
 See [Install](/install/).
+
+## Environment variables
+
+cuilo reads its [environment variables](/reference/environment/) from the environment it starts in, never from project files it reads. Whoever starts cuilo controls them, and they matter: `CUILO_CONFIG_DIR`, for one, picks the user config, with your trusted keys, credentials and trust answers. An agent's MCP config can set them for `cuilo mcp`, for example with an `env` block, and a project can carry such a config, such as `.mcp.json`. That config also chooses the command and `PATH`, so it is as trusted as the program it runs: let your client start only MCP servers you trust.
 
 ## MCP tool annotations
 

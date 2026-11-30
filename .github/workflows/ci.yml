@@ -95,3 +95,9 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: bunx biome ci .
+      - name: Test the docs site's directory loader
+        run: bun test apps/docs/tests
+      - name: Test and type-check the SDK
+        run: |
+          bun test npm/sdk
+          bun run --filter @cuilo/sdk typecheck

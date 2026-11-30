@@ -3,8 +3,10 @@
 use std::fmt::Write as _;
 
 use super::{Engine, EngineError};
+use crate::brand;
 use crate::model::{Glob, Name, PackManifest, Permissions, RelPath, words};
-use crate::plan::{OnConflict, Plan, Rules, Validated};
+use crate::plan::{Draft, OnConflict, Plan, Rules, Validated};
+use crate::policy::Namespaces;
 
 const FIRST_VERSION: &str = "0.1.0";
 
@@ -85,7 +87,10 @@ impl Engine {
 		}
 
 		let target_text = target.as_ref().map_or_else(String::new, ToString::to_string);
-		let mut manifest = format!("schema_version = 1\nname = \"{piece}\"\ntarget = \"{target_text}\"\n");
+		let mut manifest = format!(
+			"#:schema {}\nschema_version = 1\nname = \"{piece}\"\ntarget = \"{target_text}\"\n",
+			brand::schema_url("piece.schema.json")
+		);
 		if let Some(example) = request.example {
 			let example = example.replace(['"', '\\'], "");
 			let _ = write!(
@@ -100,24 +105,30 @@ impl Engine {
 			"{}**",
 			target.as_ref().map_or_else(String::new, |target| format!("{target}/"))
 		);
-		match self.workspace.read(&pack_toml)? {
-			None => plan.create(
+		let existing = self.workspace.read(&pack_toml)?;
+		let manifest = existing
+			.as_deref()
+			.and_then(|bytes| toml::from_str::<PackManifest>(&String::from_utf8_lossy(bytes)).ok());
+		self.note_policy(&mut plan, request.pack_dir, &pack_toml, manifest.as_ref(), &pack)?;
+		if existing.is_some() {
+			let covered = manifest
+				.as_ref()
+				.is_some_and(|manifest| request.files.iter().all(|file| manifest.permissions.allows_write(file)));
+			if !covered {
+				plan.note(
+					pack_toml,
+					format!("add `{write}` to `permissions.write` so the pack may write this piece's files"),
+				);
+			}
+		} else {
+			plan.create(
 				pack_toml,
 				format!(
-					"schema_version = 1\nname = \"{pack}\"\nversion = \"{FIRST_VERSION}\"\n\n[permissions]\nwrite = [\"{write}\"]\n"
+					"#:schema {}\nschema_version = 1\nname = \"{pack}\"\nversion = \"{FIRST_VERSION}\"\n\n[permissions]\nwrite = [\"{write}\"]\n",
+					brand::schema_url("pack.schema.json")
 				)
 				.into_bytes(),
-			),
-			Some(bytes) => {
-				let covered = toml::from_str::<PackManifest>(&String::from_utf8_lossy(&bytes))
-					.is_ok_and(|manifest| request.files.iter().all(|file| manifest.permissions.allows_write(file)));
-				if !covered {
-					plan.note(
-						pack_toml,
-						format!("add `{write}` to `permissions.write` so the pack may write this piece's files"),
-					);
-				}
-			}
+			);
 		}
 
 		let only_the_pack = Permissions {
@@ -131,6 +142,33 @@ impl Engine {
 			on_conflict: OnConflict::Refuse,
 		};
 		Ok(plan.validate(&self.workspace, &rules)?)
+	}
+}
+
+impl Engine {
+	/// Notes what the team policy would block about adding pieces from the pack in `pack_dir`, named `pack` unless
+	/// its `manifest` says otherwise, once it is captured.
+	fn note_policy(
+		&self,
+		plan: &mut Plan<Draft>,
+		pack_dir: &RelPath,
+		pack_toml: &RelPath,
+		manifest: Option<&PackManifest>,
+		pack: &Name,
+	) -> Result<(), EngineError> {
+		let name = manifest.map_or(pack, |manifest| &manifest.name);
+		let license = manifest.and_then(|manifest| manifest.license.as_deref());
+		let folder = format!("path:./{pack_dir}");
+		for violation in self
+			.policy()?
+			.check_captured(name, &folder, license, &Namespaces::of(&self.config))
+		{
+			plan.note(
+				pack_toml.clone(),
+				format!("the team policy blocks adding pieces from this pack until this changes: {violation}"),
+			);
+		}
+		Ok(())
 	}
 }
 

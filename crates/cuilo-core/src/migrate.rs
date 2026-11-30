@@ -1,13 +1,19 @@
 //! Pack migrations: identifier renames built in, ast-grep rules through the `ast-grep` program.
 
+use std::ffi::OsString;
 use std::fmt;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use serde::Deserialize;
 
-use crate::process;
+use crate::process::{self, RunError, Scratch};
 
 const TIMEOUT: Duration = Duration::from_secs(60);
+
+/// The config ast-grep gets instead of any `sgconfig.yml`: no rule, utility or custom-language
+/// folders, so a project's config can neither load code nor change what a pack's rule matches.
+const NEUTRAL_CONFIG: &str = "ruleDirs: []\n";
 
 /// Rewrites text with an ast-grep rule; a trait so tests and embedders can supply their own.
 pub trait AstGrep: Send + Sync + fmt::Debug {
@@ -29,11 +35,15 @@ pub enum MigrateError {
 	Failed(String),
 }
 
-/// Runs the `ast-grep` program, which reads the file on stdin and never writes to the project.
+/// Runs the `ast-grep` program, which reads the file on stdin and never writes to the project. It
+/// runs in a throwaway folder in the user cache with an explicit empty config and a minimal
+/// environment, so neither the project's `sgconfig.yml` nor its `node_modules` can steer it.
 #[derive(Clone, Debug)]
 pub struct AstGrepCommand {
 	program: String,
 	args: Vec<String>,
+	/// Where its throwaway folders go; `None` for the folder the user's tools run in.
+	dir: Option<PathBuf>,
 }
 
 impl Default for AstGrepCommand {
@@ -41,6 +51,7 @@ impl Default for AstGrepCommand {
 		Self {
 			program: "ast-grep".to_owned(),
 			args: Vec::new(),
+			dir: None,
 		}
 	}
 }
@@ -68,23 +79,46 @@ impl AstGrepCommand {
 			Some((program, args)) => Self {
 				program: program.clone(),
 				args: args.to_vec(),
+				dir: None,
 			},
 			None => Self::default(),
 		}
 	}
 }
 
+impl From<RunError> for MigrateError {
+	fn from(error: RunError) -> Self {
+		if error.not_found() {
+			Self::Missing
+		} else {
+			Self::Failed(error.to_string())
+		}
+	}
+}
+
 impl AstGrep for AstGrepCommand {
 	fn rewrite(&self, rule: &str, text: &str) -> Result<Option<String>, MigrateError> {
-		let mut args = self.args.clone();
-		args.extend(["scan", "--inline-rules", rule, "--stdin", "--json=compact"].map(str::to_owned));
-		let output = process::run(&self.program, &args, text.as_bytes().to_vec(), TIMEOUT).map_err(|error| {
-			if error.not_found() {
-				MigrateError::Missing
-			} else {
-				MigrateError::Failed(error.to_string())
-			}
-		})?;
+		let program = process::locate(&self.program)?;
+		let parent = match &self.dir {
+			Some(dir) => dir.clone(),
+			None => process::tool_dir()?,
+		};
+		let failed =
+			|error: std::io::Error| MigrateError::Failed(format!("could not prepare a folder to run it in: {error}"));
+		let scratch = Scratch::new(&parent, "ast-grep").map_err(failed)?;
+		let config = scratch.write("sgconfig.yml", NEUTRAL_CONFIG).map_err(failed)?;
+		let rule = scratch.write("rule.yml", rule).map_err(failed)?;
+		let mut args: Vec<OsString> = self.args.iter().map(OsString::from).collect();
+		args.extend([
+			"scan".into(),
+			"--config".into(),
+			config.into_os_string(),
+			"--rule".into(),
+			rule.into_os_string(),
+			"--stdin".into(),
+			"--json=compact".into(),
+		]);
+		let output = process::run_tool(&program, &args, text.as_bytes().to_vec(), TIMEOUT, scratch.path())?;
 		if !output.status.success() {
 			let stderr = String::from_utf8_lossy(&output.stderr);
 			let first = stderr.lines().find(|line| !line.trim().is_empty()).unwrap_or_default();
@@ -191,20 +225,70 @@ mod tests {
 		assert!(apply_edits("é", &mut [(1, 2, String::new())]).is_err());
 	}
 
+	/// A shell script standing in for ast-grep, with its throwaway folders in `dir`.
+	#[cfg(unix)]
+	fn fake(script: &str, dir: &std::path::Path) -> AstGrepCommand {
+		AstGrepCommand {
+			dir: Some(dir.to_path_buf()),
+			..AstGrepCommand::new(&["sh".to_owned(), "-c".to_owned(), script.to_owned(), "sh".to_owned()])
+		}
+	}
+
 	#[cfg(unix)]
 	#[test]
 	fn command_should_apply_the_replacements_ast_grep_reports() {
+		let dir = tempfile::tempdir().unwrap();
 		let json = r#"[{"replacement":"cn(\"a\", b)","replacementOffsets":{"start":10,"end":20}}]"#;
-		let fake = AstGrepCommand::new(&[
-			"sh".to_owned(),
-			"-c".to_owned(),
-			format!("cat >/dev/null; printf '%s' '{json}'"),
-			"sh".to_owned(),
-		]);
+		let fake = fake(&format!("cat >/dev/null; printf '%s' '{json}'"), dir.path());
 
 		let rewritten = fake.rewrite("id: x", "const a = cx(\"a\", b)\n").unwrap();
 
 		assert_eq!(rewritten.as_deref(), Some("const a = cn(\"a\", b)\n"));
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn command_should_run_in_a_throwaway_folder_with_an_empty_config_and_the_rule_in_a_file() {
+		let dir = tempfile::tempdir().unwrap();
+		let record = dir.path().join("record");
+		let script = format!(
+			"{{ pwd -P; for arg in \"$@\"; do echo \"arg $arg\"; done; cat \"$3\"; cat \"$5\"; cat; }} > '{}'; printf '[]'",
+			record.display()
+		);
+		let fake = fake(&script, &dir.path().join("cache"));
+
+		let rewritten = fake.rewrite("id: x\nlanguage: ts\n", "const a = 1\n").unwrap();
+
+		assert_eq!(rewritten, None);
+		let text = std::fs::read_to_string(&record).unwrap();
+		let lines: Vec<&str> = text.lines().collect();
+		let folder = std::path::Path::new(lines[0]);
+		assert_eq!(
+			folder.parent(),
+			Some(dir.path().join("cache").canonicalize().unwrap().as_path())
+		);
+		assert!(
+			folder
+				.file_name()
+				.is_some_and(|name| name.to_string_lossy().starts_with("ast-grep-"))
+		);
+		let scratch = dir.path().join("cache").join(folder.file_name().unwrap());
+		let config = scratch.join("sgconfig.yml");
+		let rule = scratch.join("rule.yml");
+		assert_eq!(
+			lines[1..8],
+			[
+				"arg scan".to_owned(),
+				"arg --config".to_owned(),
+				format!("arg {}", config.display()),
+				"arg --rule".to_owned(),
+				format!("arg {}", rule.display()),
+				"arg --stdin".to_owned(),
+				"arg --json=compact".to_owned(),
+			]
+		);
+		assert_eq!(lines[8..], ["ruleDirs: []", "id: x", "language: ts", "const a = 1"]);
+		assert!(!scratch.exists(), "the throwaway folder was left behind");
 	}
 
 	#[test]
@@ -212,6 +296,15 @@ mod tests {
 		let missing = AstGrepCommand::new(&["cuilo-no-such-ast-grep".to_owned()]);
 
 		assert!(matches!(missing.rewrite("id: x", "x"), Err(MigrateError::Missing)));
+	}
+
+	#[test]
+	fn command_should_refuse_a_relative_program_path() {
+		let relative = AstGrepCommand::new(&["node_modules/.bin/ast-grep".to_owned()]);
+
+		let error = relative.rewrite("id: x", "x").err().map(|error| error.to_string());
+
+		assert!(error.is_some_and(|error| error.contains("is a relative path")));
 	}
 
 	#[test]

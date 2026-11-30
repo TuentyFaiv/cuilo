@@ -3,6 +3,7 @@
 mod blocks;
 mod expr;
 mod replace;
+mod reverse;
 
 pub use blocks::BlockError;
 pub(crate) use blocks::conditions;
@@ -10,6 +11,7 @@ pub(crate) use expr::Expr;
 pub use expr::ExprError;
 pub use replace::ReplaceError;
 pub(crate) use replace::{Example, Replacer};
+pub(crate) use reverse::{Mapped, Op, Rendering, apply as apply_ops, overlap};
 
 use crate::model::Values;
 

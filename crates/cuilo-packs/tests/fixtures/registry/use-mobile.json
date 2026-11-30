@@ -1,0 +1,16 @@
+{
+	"$schema": "https://ui.shadcn.com/schema/registry-item.json",
+	"name": "use-mobile",
+	"type": "registry:hook",
+	"description": "Whether the viewport is narrow; hand-written for cuilo's tests, shaped like shadcn's hook.",
+	"registryDependencies": [
+		"utils"
+	],
+	"files": [
+		{
+			"path": "registry/new-york/hooks/use-mobile.tsx",
+			"type": "registry:hook",
+			"content": "\"use client\"\n\nimport * as React from \"react\"\nimport type { ClassValue } from \"clsx\"\n\nimport { cn } from \"@/registry/new-york/lib/utils\"\n\nconst MOBILE_BREAKPOINT = 768\n\n/** Options of `useIsMobile`. */\ninterface Options {\n  breakpoint?: number\n}\n\nexport function useIsMobile({ breakpoint = MOBILE_BREAKPOINT }: Options = {}) {\n  const [isMobile, setIsMobile] = React.useState<boolean | undefined>(undefined)\n\n  React.useEffect(() => {\n    const mql = window.matchMedia(`(max-width: ${breakpoint - 1}px)`)\n    const onChange = () => {\n      setIsMobile(window.innerWidth < breakpoint)\n    }\n    mql.addEventListener(\"change\", onChange)\n    setIsMobile(window.innerWidth < breakpoint)\n    return () => mql.removeEventListener(\"change\", onChange)\n  }, [breakpoint])\n\n  return !!isMobile\n}\n\nexport function mobileClass(...inputs: ClassValue[]): string {\n  return cn(\"max-md:px-4\", ...inputs) satisfies string\n}\n"
+		}
+	]
+}

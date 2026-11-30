@@ -2,7 +2,9 @@
 
 use schemars::schema_for;
 
+use crate::directory::{Index, Listing};
 use crate::model::{PackManifest, PieceManifest};
+use crate::policy::PolicyFile;
 use crate::workspace::{Lockfile, ProjectConfig, UserConfig};
 
 /// Every schema, as `(file name, pretty JSON)`.
@@ -14,6 +16,9 @@ pub fn all() -> Vec<(&'static str, String)> {
 		("lock.schema.json", serde_json::to_value(schema_for!(Lockfile))),
 		("config.schema.json", serde_json::to_value(schema_for!(ProjectConfig))),
 		("user-config.schema.json", serde_json::to_value(schema_for!(UserConfig))),
+		("policy.schema.json", serde_json::to_value(schema_for!(PolicyFile))),
+		("listing.schema.json", serde_json::to_value(schema_for!(Listing))),
+		("directory-index.schema.json", serde_json::to_value(schema_for!(Index))),
 	]
 	.into_iter()
 	.map(|(name, value)| {

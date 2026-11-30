@@ -13,6 +13,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@astrojs/starlight": "0.43.1",
+        "@cuilo/sdk": "workspace:*",
         "@fontsource-variable/bricolage-grotesque": "5.3.0",
         "@fontsource-variable/inter": "5.3.0",
         "@fontsource/fragment-mono": "5.3.0",
@@ -27,9 +28,19 @@
     },
     "npm/cli": {
       "name": "@cuilo/cli",
-      "version": "2.0.0-alpha.1",
+      "version": "2.0.0-alpha.2",
       "bin": {
         "cuilo": "bin/cuilo.js",
+      },
+    },
+    "npm/sdk": {
+      "name": "@cuilo/sdk",
+      "version": "0.1.0",
+      "dependencies": {
+        "fetchzen": "^0.2.0",
+      },
+      "devDependencies": {
+        "typescript": "6.0.3",
       },
     },
   },
@@ -161,6 +172,8 @@
     "@ctrl/tinycolor": ["@ctrl/tinycolor@4.3.2", "", {}, "sha512-2UDbkHfMvSXVPLkj7VEwS9NMtu/miOOwkHGn7loA8zxUROlwpJF1UYqXfaIHIaHD4o5a80ouir6QyXbimLk9fg=="],
 
     "@cuilo/cli": ["@cuilo/cli@workspace:npm/cli"],
+
+    "@cuilo/sdk": ["@cuilo/sdk@workspace:npm/sdk"],
 
     "@emmetio/abbreviation": ["@emmetio/abbreviation@2.3.3", "", { "dependencies": { "@emmetio/scanner": "^1.0.4" } }, "sha512-mgv58UrU3rh4YgbE/TzgLQwJ3pFsHHhCLqY20aJq+9comytTXUDNGG/SMtSeMJdkpxgXSXunBGLD8Boka3JyVA=="],
 
@@ -563,6 +576,8 @@
     "fast-wrap-ansi": ["fast-wrap-ansi@0.2.2", "", { "dependencies": { "fast-string-width": "^3.0.2" } }, "sha512-7F2Fl+TjRSenLqlU3UjSH0iyqopqoZIu7eZVpEirP2g1GtWa2G/ecEmBdgz31+Mxr+ELclgg6sokpSFIQiZ02Q=="],
 
     "fdir": ["fdir@6.5.0", "", { "peerDependencies": { "picomatch": "^3 || ^4" }, "optionalPeers": ["picomatch"] }, "sha512-tIbYtZbucOs0BRGqPJkshJUYdL+SDH7dVM8gjy+ERp3WAUjLEFJE+02kanyHtwjWOnwrKYBiwAmM0p4kLJAnXg=="],
+
+    "fetchzen": ["fetchzen@0.2.0", "", {}, "sha512-cdYi0M4nHzsMbvi+1oCYsE5/CZ9pyTMZ7En5an/lX9ndkxo87nUOqk50zBr/XG0cjt3RNWS297sSRUQpiZ2u8Q=="],
 
     "flattie": ["flattie@1.1.1", "", {}, "sha512-9UbaD6XdAL97+k/n+N7JwX46K/M6Zc6KcFYskrYL8wbBV/Uyk0CTAMY0VT+qiK5PM7AIc9aTWYtq65U7T+aCNQ=="],
 

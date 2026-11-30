@@ -45,7 +45,10 @@ export function plainBody(body: string | undefined): string {
 export function packsText(): string {
 	const sections = packs.map((pack) => {
 		const pieces = pack.pieces.map((piece) => {
-			const inputs = piece.inputs.map((input) => `  - \`${input.name}\` (${input.type}): ${input.description ?? ""}`);
+			const inputs = piece.inputs.map((input) => {
+				const only = input.variants.length > 0 ? ` Only for ${input.variants.join(", ")}.` : "";
+				return `  - \`${input.name}\` (${input.type}): ${input.description ?? ""}${only}`;
+			});
 			return [
 				`### ${pack.name}/${piece.name}`,
 				"",

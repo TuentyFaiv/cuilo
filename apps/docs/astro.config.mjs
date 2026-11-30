@@ -93,12 +93,20 @@ export default defineConfig({
 						"guides/formatters-and-trust",
 						"guides/dependencies",
 						"guides/adopt-and-capture",
+						"guides/team-policies",
 					],
 				},
 				{
 					label: "Build packs",
 					translations: { [spanish]: "Crear packs" },
-					items: ["packs/write-a-pack", "packs/sources", "packs/signing", "packs/registry-items"],
+					items: [
+						"packs/write-a-pack",
+						"packs/sources",
+						"packs/signing",
+						"packs/publish",
+						"packs/directory",
+						"packs/registry-items",
+					],
 				},
 				{
 					label: "More",
@@ -106,6 +114,7 @@ export default defineConfig({
 					items: ["security", "migrating-from-v1"],
 				},
 				{ label: "CLI", items: [{ autogenerate: { directory: "reference/cli" } }] },
+				{ label: "SDK", items: [page("reference/sdk", "TypeScript SDK", "SDK de TypeScript")] },
 				{
 					label: "Files",
 					translations: { [spanish]: "Archivos" },
@@ -115,6 +124,9 @@ export default defineConfig({
 						page("reference/lockfile", "Lockfile", "Lockfile"),
 						page("reference/pack-manifest", "Pack manifest", "Manifiesto del pack"),
 						page("reference/piece-manifest", "Piece manifest", "Manifiesto de la pieza"),
+						page("reference/policy", "Team policy", "Política del equipo"),
+						page("reference/directory-listing", "Directory listing", "Listado del directorio"),
+						page("reference/schemas", "JSON Schemas", "Esquemas JSON"),
 					],
 				},
 				{

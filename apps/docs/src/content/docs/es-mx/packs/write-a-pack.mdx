@@ -7,6 +7,10 @@ import { FileTree, Steps } from "@astrojs/starlight/components";
 
 Un pack es una carpeta con un `pack.toml` y una carpeta por cada pieza. Las plantillas son código que funciona en tu lenguaje, no un lenguaje de plantillas. En esta página armas un pack pequeño, `acme-ui`, con una pieza, `card`, y lo pruebas desde una carpeta.
 
+:::tip
+`cuilo pack new acme-ui` empieza una carpeta de pack con una pieza de ejemplo, un README y `.github/workflows/release.yml`, que construye, firma y publica cada tag de versión que subes. Consulta [Empieza un pack](/es-mx/packs/publish/#empieza-un-pack) y [Publica desde CI](/es-mx/packs/publish/#publica-desde-ci).
+:::
+
 ## Estructura de carpetas
 
 <FileTree>
@@ -55,7 +59,7 @@ dependencies = true
 
 `permissions.write` lista, como globs, las rutas que el pack puede crear o parchear: `*` coincide dentro de un solo segmento de la ruta, `?` coincide con un carácter y `**` coincide con cualquier número de segmentos. Un plan que escribe en cualquier otro lugar se rechaza con `the pack does not declare permission to write here`, y cuilo sale con el [código `3`](/es-mx/reference/exit-codes/).
 
-Ningún pack puede escribir en `.git/`, `.cuilo/` ni `cuilo.lock`, sin importar mayúsculas o minúsculas. Los planes también marcan rutas riesgosas, como `package.json`, los workflows de CI, los archivos `.env` y la configuración de agentes de IA, para que el usuario las revise con calma.
+Ningún pack puede escribir en `.git/`, `.cuilo/`, `cuilo.lock`, un `cuilo.policy.toml` de la [política del equipo](/es-mx/guides/team-policies/) ni un `cuilo.json` o `cuilo.toml` de configuración del proyecto, sin importar mayúsculas o minúsculas. Los planes también marcan rutas riesgosas, como `package.json`, los workflows de CI, los archivos `.env` y la configuración de agentes de IA, para que el usuario las revise con calma.
 
 Define `permissions.dependencies = true` si alguna pieza declara `[[dependencies]]`. Sin eso, el pack no carga.
 
@@ -179,18 +183,50 @@ Una condición solo puede nombrar las entradas de su propia pieza y valores `sta
 
 ## Entradas
 
-| `type`   | Claves además de `description` y `prompt` | Notas                                                                          |
-| -------- | ----------------------------------------- | ------------------------------------------------------------------------------ |
-| `string` | `example`, `default`                      | Con un `example` de varias palabras, el valor tiene que ser un identificador.  |
-| `bool`   | `default`, `default_when`                 | Por defecto es `false`. `default_when` es una condición sobre valores `stack.`. |
-| `enum`   | `choices` (obligatoria), `default`        | El valor tiene que ser uno de `choices`.                                       |
-| `number` | `example`, `default`, `min`, `max`        | Un número entero entre `min` y `max`.                                          |
+| `type`   | Claves además de `description`, `prompt` y `variants` | Notas                                                                          |
+| -------- | ------------------------------------------------------ | ------------------------------------------------------------------------------ |
+| `string` | `example`, `default`                                   | Con un `example` de varias palabras, el valor tiene que ser un identificador. `default` puede [salir de otra entrada](#valores-por-defecto-que-salen-de-otra-entrada). |
+| `bool`   | `default`, `default_when`                              | Por defecto es `false`. `default_when` es una condición sobre valores `stack.`. |
+| `enum`   | `choices` (obligatoria), `default`                     | El valor tiene que ser uno de `choices`.                                       |
+| `number` | `example`, `default`, `min`, `max`                     | Un número entero entre `min` y `max`.                                          |
 
 Los valores de texto son una sola línea de máximo 256 caracteres. Cuando un `bool` tiene `default_when`, este toma el lugar de `default`.
 
 Los nombres de las entradas usan letras, dígitos y `_`, y empiezan con una letra. Una entrada `string`, `enum` o `number` sin `default` es obligatoria. El argumento posicional de `cuilo add pack/piece <NAME>` define la entrada `name`; las demás entradas se pasan como `-i key=value`. Un `bool` acepta `true`, `false`, `yes`, `no`, `y`, `n`, `1`, `0`, `on` y `off`.
 
 En una terminal, cuilo pide las entradas obligatorias que falten con el texto de `prompt`, o con `description` si no hay `prompt`. Con `--no-input` se detiene con ``input `name` is required``. Los proyectos pueden definir valores por defecto para cada pieza con `defaults` en `cuilo.json`.
+
+### Entradas de algunas variantes
+
+`variants` limita una entrada a las variantes que la usan, como un paquete de Kotlin que solo traen las plantillas de Compose:
+
+```toml
+[inputs.package]
+type = "string"
+description = "Kotlin package for Jetpack Compose and Compose Multiplatform."
+example = "com.example.app"
+default = "com.example.app"
+variants = ["compose", "compose-multiplatform"]
+```
+
+Sin `variants`, una entrada aplica a todas las variantes. cuilo pide, revisa y registra en `cuilo.lock` solo las entradas de la variante que usa, y deja fuera los `defaults` del proyecto para las demás. Pasar una de las demás con `-i` se detiene con ``input `package` does not apply to the `svelte` variant, only to `compose` or `compose-multiplatform` ``. Cada nombre en `variants` tiene que ser una variante de la pieza, o el pack no carga.
+
+### Valores por defecto que salen de otra entrada
+
+El `default` de una entrada `string` puede salir de otra entrada en lugar de ser un texto:
+
+```toml
+[inputs.plural]
+type = "string"
+description = "Plural name for routes, tables and folders, e.g. `blog-posts`."
+prompt = "Plural name for routes, tables and folders"
+example = "ExampleItems"
+default = { from = "name", transform = "plural" }
+```
+
+- `from` nombra otra entrada `string` de la pieza, cuyo propio valor por defecto no sale de otra. Tiene que aplicar a todas las variantes a las que aplica esta entrada.
+- `transform = "plural"` da el plural en inglés de la última palabra del valor, conservando sus mayúsculas y el resto del valor: `blog-post` da `blog-posts`, `BlogPost` da `BlogPosts`, `category` da `categories`, `box` da `boxes`, `bus` da `buses` y `person` da `people`. Las palabras que ya están en plural, como `posts`, o que no tienen plural, como `news` o `sheep`, se quedan igual. Solo cambia la última palabra, así que `mother-in-law` da `mother-in-laws`; esos plurales se pasan con `-i`.
+- El valor que sale de la otra entrada se revisa como uno que da el usuario. En una terminal, cuilo pide la entrada y ofrece ese valor entre corchetes, que Enter conserva. Con `--no-input`, toma ese valor.
 
 `default_when` permite que una pieza agregue solo lo que el proyecto puede usar:
 
@@ -208,7 +244,7 @@ Una pieza con `[[variants]]` tiene una carpeta de plantillas por stack. cuilo pr
 - `when` acepta los datos `framework`, `language`, `runtime`, `database`, `styling`, `package_manager`, `testing`, `formatter` e `import_style`. Corre `cuilo detect` para ver los datos de un proyecto, y lee [detección del stack](/es-mx/guides/stack-detection/) para saber cómo se obtienen.
 - Las plantillas de una variante están en `files/<name>`, a menos que `files` indique otra carpeta. Así, varias variantes pueden compartir una, por ejemplo `files = "files/typescript"`.
 - El `target` de una variante reemplaza el de la pieza. La variante de Compose del pack `ui` escribe en el módulo `app`, con su código en `src/main/java` y sus pruebas en `src/test/java`, y su variante de Flutter usa `""` porque también agrega archivos en `test/`.
-- El `target` de una variante también puede listar alternativas en orden de preferencia: cuilo usa la primera carpeta que tiene el proyecto, y la primera alternativa cuando no tiene ninguna. La variante de Compose Multiplatform del pack `ui` usa `["shared", "composeApp"]`, para la estructura actual del asistente de KMP y la anterior. `cuilo.lock` registra la carpeta usada, así que las actualizaciones la conservan.
+- El `target` de una variante también puede listar alternativas en orden de preferencia: cuilo usa la primera carpeta que tiene el proyecto, y la primera alternativa cuando no tiene ninguna. Un módulo de Gradle que aplica un plugin del `framework` de la variante va antes que los demás, como uno que aplica Compose para `compose-multiplatform`. La variante de Compose Multiplatform del pack `ui` usa `["shared", "composeApp"]`, para la estructura actual del asistente de KMP y la anterior. `cuilo.lock` registra la carpeta usada, así que las actualizaciones la conservan.
 - Una pieza sin variantes guarda sus plantillas en `files/`.
 
 Si ninguna variante coincide, cuilo se detiene con `no variant matches this project; available: …` y lista los nombres de las variantes.
@@ -238,6 +274,17 @@ kind = "css_vars"
 file = "src/styles.css"
 selector = ":root"
 vars = { card-radius = "0.5rem", card-border = "220 13% 91%" }
+
+[[patches]]
+kind = "css_block"
+file = "src/styles.css"
+block = ["@layer components", ".example-card"]
+declarations = ["border-radius: var(--card-radius)", "@apply shadow-sm"]
+
+[[patches]]
+kind = "env"
+file = [".env.example", ".env.sample"]
+vars = { EXAMPLE_API_URL = "http://localhost:3000" }
 ```
 
 - `anchor` inserta `insert` en las líneas que siguen a la única línea que contiene el texto del ancla, con la sangría de esa línea. Define `position = "before"` para insertarlo antes. El ancla tiene que aparecer exactamente una vez.
@@ -245,6 +292,8 @@ vars = { card-radius = "0.5rem", card-border = "220 13% 91%" }
 - `import` agrega un import de JavaScript o TypeScript después de los que ya existen. En los archivos `.svelte` y `.vue` va dentro del bloque `<script>`, y en los archivos `.astro`, en el frontmatter.
 - En el `import` de un parche `import` y en el `insert` de un parche `anchor` sobre un archivo `.ts`, `.tsx`, `.js` u otro archivo de script, cuilo adapta los imports relativos como en las plantillas, desde la carpeta del archivo que edita el parche. Escríbelos sin extensión.
 - `css_vars` agrega propiedades personalizadas, sin el `--` inicial, al bloque de `selector`. Si el bloque no existe, lo crea, y conserva los valores que el archivo ya define.
+- `css_block` agrega `declarations` al bloque que nombra `block`, del encabezado más externo hacia adentro: aquí `.example-card` dentro de `@layer components`. Crea los bloques que le faltan al archivo, dentro del más profundo que sí tiene, y conserva las propiedades y sentencias que el bloque ya tiene. Sin `block`, las declaraciones tienen que ser sentencias `@` para el inicio del archivo, como `@plugin "@tailwindcss/typography"`: los `@import` van después de los imports iniciales del archivo, y las demás sentencias después de sus sentencias iniciales.
+- `env` agrega variables a un archivo de ejemplo de entorno y conserva las que ya define; el plan las nombra. Su `file` tiene que terminar en `.example`, `.sample`, `.template` o `.dist`, así que un parche nunca toca `.env`, `.env.local` ni otro archivo que pueda tener secretos.
 
 Un parche cuyo texto ya está en el archivo no cambia nada.
 
@@ -277,6 +326,7 @@ when = "stack.prisma"
 ```
 
 - `text` es una oración con el código que hay que agregar. Los ejemplos que contiene se reemplazan, igual que en los parches.
+- `id` nombra el paso para sus [traducciones](#descripciones-en-otros-idiomas), como `mount-routes`: letras minúsculas, dígitos y `-`, sin repetirse en la pieza.
 - `variants` y `when` eligen los pasos igual que eligen las dependencias: un `variants` vacío significa todas las variantes, y `when` es una condición sobre las entradas y los valores `stack.`.
 - Un paso sin parches siempre se lista.
 - Los parches de un paso de conexión aceptan los mismos tipos y claves que `[[patches]]`. cuilo los aplica solo cuando el usuario activa la conexión, con `cuilo add --wire` o con `wire = true` en su [configuración de usuario](/es-mx/reference/user-config/). Entonces son parches normales: aparecen en el plan, necesitan `permissions.write` y quedan registrados en `cuilo.lock`, y el paso no se lista. Con la conexión desactivada, el paso se lista y no se aplica ningún parche.
@@ -293,7 +343,107 @@ Dale parches a un paso solo cuando el framework tenga un archivo de entrada conv
 requires = ["theme"]
 ```
 
-cuilo agrega primero las piezas requeridas del mismo pack, a menos que el proyecto ya las tenga. Una pieza requerida recibe los valores que diste para las entradas que ella también declara, como `tests`. Las entradas de texto con un `example`, como `name`, no se pasan, así que dale un `default` a cada entrada con ejemplo de la pieza requerida.
+cuilo agrega primero las piezas requeridas, a menos que el proyecto ya las tenga. Una pieza requerida recibe los valores que diste para las entradas que ella también declara, como `tests`. Las entradas de texto con un `example`, como `name`, no se pasan, así que dale un `default` a cada entrada con ejemplo de la pieza requerida. Una pieza también puede requerir una pieza de otro pack, como `@acme/base/button`, cuando su pack requiere ese pack; consulta la siguiente sección.
+
+## Packs que se basan en otros packs
+
+Lista los packs en los que se basa el tuyo en `[requires]` de `pack.toml`, cada uno con las versiones que acepta:
+
+```toml
+[requires]
+"@acme/base" = "^1.2"
+"official:ui" = "^0.2"
+```
+
+Así, una pieza puede requerir sus piezas con la clave y el nombre de la pieza, como `@acme/base/button` u `official:ui/atom`, junto a piezas de su propio pack:
+
+```toml
+requires = ["@acme/base/button", "theme"]
+```
+
+`cuilo add acme-ui/card` agrega `button` del pack requerido en el mismo plan, a menos que el proyecto ya la tenga, y el plan dice `add acme-ui/card (with acme-base/button)`. Cada pieza escribe solo donde lo permite el `permissions.write` de su propio pack, y agrega paquetes solo si su propio pack define `permissions.dependencies`.
+
+### Nombres y orígenes
+
+Una clave nombra un pack como lo encuentra un proyecto, nunca un lugar fijo:
+
+- `@namespace/pack` es un pack de un espacio de nombres de los [`sources`](/es-mx/packs/sources/#espacio-de-nombres) del proyecto. El proyecto decide a dónde apunta `@acme`, así que tu pack funciona con un fork o un espejo.
+- `official:<nombre>`, como `official:ui`, es un pack que viene dentro de cuilo.
+
+Las carpetas y los orígenes `gh:`, `git:`, `https://` o `registry:` no pueden ser claves. Un proyecto que usa tu pack agrega el espacio de nombres a su `cuilo.json`. Mientras no lo haga, cuilo se detiene y nombra el pack que lo necesita:
+
+```text
+error: `acme-ui 0.1.0` requires `@acme/base` ^1.2: namespace `@acme` is not configured; add it to `sources` in the project config
+```
+
+### Versiones
+
+Los rangos usan la sintaxis de Cargo: `^1.2` acepta desde 1.2.0 hasta antes de 2.0.0, `~1.2.3` desde 1.2.3 hasta antes de 1.3.0, `>=1.0, <3` combina límites, y un `1.2` solo significa `^1.2`. Una versión preliminar solo cumple un rango que nombra una versión preliminar de la misma versión. Las versiones entre las que se elige dependen del origen:
+
+| La clave nombra                                                                       | Versiones entre las que elegir                                     |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Un espacio de nombres que apunta a una carpeta, un tarball o un repositorio en un tag | Una: el pack que está ahí                                          |
+| Un espacio de nombres escrito con `@*`, p. ej. `gh:acme/packs@*`                      | Una por [tag de versión](/es-mx/packs/sources/#espacio-de-nombres) |
+| Un pack oficial, `official:<nombre>`                                                  | Una: la versión que viene en este cuilo                            |
+
+Para cada requisito, cuilo conserva la versión que ya tiene `cuilo.lock` mientras todos los rangos la acepten. Si no, toma la versión más alta que cumple todos los rangos, tanto los de los packs que se agregan como los de los packs que el proyecto ya usa. Un origen con una sola versión los cumple, o cuilo se detiene:
+
+```text
+error: `acme-ui 0.1.0` requires `@acme/base` ^2, but `@acme/base` offers only 1.3.0, the one version at `path:./vendor`; point its namespace at a source with a version in range, or at a `gh:` or `git:` repository with `@*` to choose among its tags
+```
+
+Los packs requeridos se cargan y se verifican igual que un pack que agregas tú: `cuilo.lock` fija su digest, una [firma](/es-mx/packs/signing/) inválida o revocada se rechaza, y `signing.require` en tu configuración de usuario también rechaza los que no tienen firma. Un espacio de nombres escrito con `@*` solo acepta packs firmados con una llave de confianza, así que si quienes usan tu pack apuntan uno a tu repositorio, incluye una [firma](/es-mx/packs/signing/#firma-un-pack) en cada versión que etiquetes.
+
+### Qué registra cuilo.lock
+
+El registro de cada pack lista a qué se resolvió su `[requires]`. El pack requerido tiene su propio registro, con su versión, origen, digest y firmante:
+
+```toml
+[[pack]]
+name = "acme-base"
+version = "1.3.0"
+source = "@acme/base@v1.3.0"
+digest = "sha256:…"
+
+[[pack]]
+name = "acme-ui"
+version = "0.1.0"
+source = "path:./my-pack"
+digest = "sha256:…"
+
+[[pack.requires]]
+source = "@acme/base"
+range = "^1.2"
+name = "acme-base"
+```
+
+`@acme/base@v1.3.0` es el tag que eligió cuilo en un espacio de nombres escrito con `@*`; con un espacio de nombres que apunta a un solo lugar, el origen es `@acme/base`. El plan que fija un pack requerido por primera vez lo anota, p. ej. ``cuilo.lock: pins `acme-base` 1.3.0 from `@acme/base@v1.3.0`, which `acme-ui 0.1.0` (^1.2) requires``. Consulta [`requires`](/es-mx/reference/pack-manifest/#requires) en la referencia de `pack.toml` y [`pack.requires`](/es-mx/reference/lockfile/#packrequires) en la de `cuilo.lock`.
+
+### Conflictos
+
+cuilo no cambia nada y se detiene cuando dos packs no aceptan ninguna versión en común:
+
+```text
+error: `acme-ui 0.1.0` requires `@acme/base` ^1.2, but `acme-forms 2.0.0` requires it ^2.0, and no version of it satisfies both
+```
+
+También se detiene cuando unos packs se requieren entre sí, como en ``packs require each other: `acme-ui 0.1.0` → `@acme/base` (`acme-base 1.3.0`) → `@acme/ui` (`acme-ui 0.1.0`)``, y cuando dos espacios de nombres tienen packs con el mismo nombre. Cuando un pack que agregas necesita otra versión de un pack del que el proyecto ya tiene piezas, actualiza primero ese pack; el error trae el comando:
+
+```text
+error: `acme-forms 1.0.0` requires `@acme/base` ^1.5, which resolves to `acme-base` 1.6.0, but the project has pieces from `acme-base` 1.3.0; update them first with `cuilo update acme-base --from @acme/base@v1.6.0`
+```
+
+### Actualizaciones y bajas
+
+`cuilo update` resuelve los requisitos de la nueva versión de la misma forma. Un pack requerido del que el proyecto tiene piezas cambia de versión en el mismo plan, combinando tus ediciones, como en `update acme-ui 0.1.0 → 0.2.0 (with acme-base 1.3.0 → 2.0.0)`. Una actualización nunca toma una versión fuera de un rango que requiere otro pack del proyecto:
+
+```text
+error: cannot move `acme-base` to 2.0.0: `acme-ui 0.1.0` requires `@acme/base` ^1.2; keep `acme-base` within ^1.2, or first update `acme-ui 0.1.0` to a version that accepts 2.0.0
+```
+
+Con un espacio de nombres escrito con `@*`, `cuilo update acme-base --from @acme/base` toma el tag más alto que aceptan los packs que lo requieren.
+
+Un pack requerido se queda en `cuilo.lock` mientras un pack lo requiera o el proyecto tenga piezas de él. Cuando una actualización quita el último requisito de un pack del que el proyecto no tiene piezas, el plan lo anota y `cuilo.lock` quita su registro. No se borra ningún archivo: un pack del que tienes piezas se queda, como si lo hubieras agregado tú.
 
 ## Paquetes que importa el código
 
@@ -307,11 +457,29 @@ variants = ["react"]
 
 `ecosystem` es `npm`, `cargo`, `pypi`, `go`, `pub`, `rubygems` o `packagist`. Las claves opcionales son `dev`, `features`, `variants` y `when`. Los planes listan estos paquetes y ofrecen agregarlos con el gestor de paquetes del proyecto; consulta [dependencias](/es-mx/guides/dependencies/).
 
+El gestor de paquetes recibe el nombre y la versión en un solo argumento, como `clsx@^2.1` o `httpx>=0.28`, así que los dos deben seguir la sintaxis del registro del paquete. Si no, un nombre podría seguir dentro de su versión y agregar un paquete distinto del que ven el plan, `cuilo.lock` y una [política del equipo](/es-mx/guides/team-policies/#paquetes-prohibidos), así que cuilo se niega a cargar el pack:
+
+| Ecosistema  | `name`                                                                                    | `version`                                                                                                                                                                                   |
+| ----------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm`       | `nombre` o `@scope/nombre`                                                                | un rango o una dist-tag, como `^2.1` o `latest`                                                                                                                                             |
+| `cargo`     | letras, dígitos, `-` y `_`, empezando con una letra                                       | un requisito de Cargo, como `1.10` o `>=0.4, <0.6`                                                                                                                                          |
+| `pypi`      | letras, dígitos, `.`, `-` y `_`, empezando y terminando con una letra o un dígito         | especificadores PEP 440 que empiezan cada uno con `==`, `!=`, `<`, `<=`, `>`, `>=`, `~=` o `===`, como `>=1.0, <2`, o una sola versión exacta, como `0.28.1`, que se agrega como `==0.28.1` |
+| `go`        | una ruta de módulo o de paquete que empieza con un dominio, como `github.com/google/uuid` | una versión de módulo, como `v1.6.0`                                                                                                                                                        |
+| `pub`       | minúsculas, dígitos y `_`, sin empezar con un dígito                                      | una restricción, como `^1.2.0` o `>=1.2.0 <2.0.0`, o `any`                                                                                                                                  |
+| `rubygems`  | letras, dígitos, `.`, `-` y `_`                                                           | un requisito, como `~> 1.2` o `>= 1.0, < 2`                                                                                                                                                 |
+| `packagist` | `vendor/paquete`, en minúsculas                                                           | una restricción de Composer, como `^3.0`                                                                                                                                                    |
+
+Una versión usa solo letras, dígitos, espacios y `.^~<>=!*,|+-_`, sin espacios en los extremos, así que no pasa ningún alias de npm, URL ni ruta:
+
+```text
+error: `pieces/client/piece.toml`: dependency `ev` has an invalid version `il>=1`: write PEP 440 specifiers that each start with `==`, `!=`, `<`, `<=`, `>`, `>=`, `~=` or `===`, such as `>=0.28`, or one exact version, such as `0.28.1`
+```
+
 Un pack también puede incluir migraciones que corren al actualizar; consulta [actualizaciones](/es-mx/guides/updates/).
 
 ## Descripciones en otros idiomas
 
-Las descripciones están en inglés: la del pack, la de cada pieza y la de cada entrada. Una tabla `[translations.<locale>]` las da en otro idioma, con una etiqueta de idioma en minúsculas como clave, por ejemplo `es-mx` o `pt-br`. Quien lee en ese idioma, como en las páginas en español del [directorio de packs](/es-mx/directory/), ve la traducción, y el texto en inglés donde la traducción no da uno.
+Las descripciones y los pasos están en inglés: la descripción del pack, la de cada pieza, la de cada entrada y el texto de cada paso. Una tabla `[translations.<locale>]` las da en otro idioma, con una etiqueta de idioma en minúsculas como clave, por ejemplo `es-mx` o `pt-br`. Quien lee en ese idioma, como en las páginas en español del [directorio de packs](/es-mx/directory/), ve la traducción, y el texto en inglés donde la traducción no da uno.
 
 ```toml title="pack.toml"
 [translations.es-mx]
@@ -325,12 +493,20 @@ description = "Una tarjeta con un título."
 [translations.es-mx.inputs]
 name = "Nombre del componente, p. ej. `user-card`."
 styled = "Agrega un módulo CSS."
+
+[translations.es-mx.steps]
+mount-routes = "Monta las rutas en `src/index.ts` con `app.route(\"/example-items\", exampleItemRoutes)`."
+
+[[steps]]
+id = "mount-routes"
+text = "Mount the routes in `src/index.ts` with `app.route(\"/example-items\", exampleItemRoutes)`."
 ```
 
 - Una `description` traducida necesita una `description` en inglés que traducir, y no puede estar vacía.
+- Cada clave dentro de `steps` es el `id` de un paso de la pieza. Las traducciones nombran los pasos por su id y no por su orden, así que agregar, quitar o mover un paso nunca empareja una traducción con el paso equivocado, y la traducción de un paso que ya no existe hace que el pack no cargue, con ``translation `es-mx` translates unknown step `wire`; give the step `id = "wire"` ``. Los ejemplos de un paso traducido se reemplazan igual que en su texto en inglés.
 - Cada clave dentro de `inputs` nombra una entrada de la pieza que tiene `description`. La entrada `size` de arriba no tiene, así que traducirla hace que el pack no cargue, con `` `pieces/card/piece.toml`: translation `es-mx` describes input `size`, which has no `description` to translate ``.
 - Las claves de idioma van en minúsculas: `es-mx`, no `es-MX`.
-- cuilo sigue en inglés: las preguntas, los siguientes pasos y el texto de `cuilo pack show`.
+- Después de `cuilo add`, los siguientes pasos siguen el idioma del usuario, que cuilo lee de `LC_ALL`, `LC_MESSAGES` y `LANG`, en ese orden, así que `es_MX.UTF-8` da `es-mx`, y `--json` los trae tal como se imprimen. Un paso sin traducción en ese idioma usa el idioma solo (`es`) cuando la pieza lo tiene; si no, la primera traducción del mismo idioma, así que quien lee con `es` o `es_AR` recibe `es-mx`; si no, inglés. El resto de cuilo, incluidas las preguntas y `cuilo pack show`, sigue en inglés. Consulta [variables de entorno](/es-mx/reference/environment/).
 
 ## Pruébalo localmente
 
@@ -346,6 +522,13 @@ Estos pasos corren en un proyecto de React cuyo `src/app.ts` tiene la línea `//
 
    ```text
    Loaded acme-ui 0.1.0 from path:./my-pack (not signed by a trusted key)
+   ```
+
+   Un pack con `[requires]` también lista a qué se resolvió cada requisito:
+
+   ```text
+   Requires:
+     acme-ui requires @acme/base ^1.2: acme-base 1.3.0 from @acme/base (not signed by a trusted key)
    ```
 
 2. Arma el plan de una pieza sin escribir nada:

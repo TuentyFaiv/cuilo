@@ -4,13 +4,16 @@ use std::error::Error;
 
 use assert_cmd::Command;
 use cuilo_core::brand;
+use cuilo_packs::revocations::TEST_OFFLINE_VAR;
 use predicates::prelude::PredicateBooleanExt as _;
 use predicates::str::{contains, starts_with};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
 fn cuilo() -> Result<Command, Box<dyn Error>> {
-	Ok(Command::cargo_bin(brand::BINARY_NAME)?)
+	let mut command = Command::cargo_bin(brand::BINARY_NAME)?;
+	command.env(TEST_OFFLINE_VAR, "1");
+	Ok(command)
 }
 
 /// Writes an executable through a child process, so this multi-threaded test process never holds it open
@@ -75,8 +78,54 @@ fn rpc_should_answer_json_rpc_on_stdio() -> TestResult {
 }
 
 #[test]
+fn a_relative_cache_dir_should_be_refused_by_every_command_and_server() -> TestResult {
+	let dir = tempfile::tempdir()?;
+	let refused = "error: `CUILO_CACHE_DIR` is `.cache`, a relative path, so cuilo's cache would be inside whatever folder it runs in; set it to a full path, or unset it to use the system's cache folder";
+
+	for args in [&["status"][..], &["mcp"], &["mcp", "--read-only"], &["rpc"]] {
+		cuilo()?
+			.args(args)
+			.current_dir(dir.path())
+			.env("CUILO_CONFIG_DIR", dir.path().join("config"))
+			.env("CUILO_CACHE_DIR", ".cache")
+			.env("CUILO_UPDATES", "off")
+			.write_stdin(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#.to_owned() + "\n")
+			.assert()
+			.failure()
+			.stdout("")
+			.stderr(contains(refused));
+	}
+	assert!(!dir.path().join(".cache").exists());
+	Ok(())
+}
+
+#[test]
 fn rpc_should_stay_out_of_help() -> TestResult {
 	cuilo()?.arg("--help").assert().success().stdout(contains("rpc").not());
+	Ok(())
+}
+
+#[test]
+fn mcp_read_only_should_serve_only_the_tools_that_change_nothing() -> TestResult {
+	let dir = react_project()?;
+	let requests = [
+		r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+		r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"plan_add","arguments":{"pack":"ui","piece":"atom","inputs":{"name":"Badge"}}}}"#,
+		r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"apply_plan","arguments":{"plan":1}}}"#,
+	];
+
+	in_project(&dir)?
+		.args(["mcp", "--read-only"])
+		.write_stdin(requests.join("\n") + "\n")
+		.assert()
+		.success()
+		.stdout(
+			contains(r#""name":"plan_add""#)
+				.and(contains(r#""name":"apply_plan""#).not())
+				.and(contains(r#""isError":false"#))
+				.and(contains("this server runs `cuilo mcp --read-only`")),
+		);
+	assert!(!dir.path().join("src").exists());
 	Ok(())
 }
 
@@ -113,7 +162,10 @@ fn in_project(dir: &tempfile::TempDir) -> Result<Command, Box<dyn Error>> {
 		.current_dir(dir.path())
 		.env("CUILO_CONFIG_DIR", dir.path().join(".home/config"))
 		.env("CUILO_CACHE_DIR", dir.path().join(".home/cache"))
-		.env("NO_COLOR", "1");
+		.env("NO_COLOR", "1")
+		.env_remove("LC_ALL")
+		.env_remove("LC_MESSAGES")
+		.env_remove("LANG");
 	Ok(command)
 }
 
@@ -156,17 +208,247 @@ fn detect_should_show_the_import_style_in_text_and_json_and_take_the_configured_
 		Ok(value["stack"]["import_style"].clone())
 	};
 
-	assert_eq!(style(&["detect"])?, serde_json::json!(["imports-js"]));
 	assert_eq!(style(&["--json", "detect"])?, serde_json::json!(["imports-js"]));
+	in_project(&dir)?
+		.arg("detect")
+		.assert()
+		.success()
+		.stdout(contains("\nimport_style     imports-js\n"));
 	std::fs::write(
 		dir.path().join("cuilo.json"),
 		r#"{"stack": {"import_style": ["imports-extensionless"]}}"#,
 	)?;
-	assert_eq!(style(&["detect"])?, serde_json::json!(["imports-extensionless"]));
+	assert_eq!(
+		style(&["--json", "detect"])?,
+		serde_json::json!(["imports-extensionless"])
+	);
 	std::fs::write(dir.path().join("cuilo.json"), r#"{"stack": {"import_style": ["js"]}}"#)?;
 	in_project(&dir)?.arg("detect").assert().failure().stderr(contains(
 		"must be `imports-extensionless`, `imports-js` or `imports-ts`",
 	));
+	Ok(())
+}
+
+#[test]
+fn detect_should_print_one_aligned_line_per_fact_then_the_env_names() -> TestResult {
+	let dir = tempfile::tempdir()?;
+	std::fs::write(
+		dir.path().join("package.json"),
+		r#"{"devDependencies": {"svelte": "5", "@sveltejs/kit": "2", "typescript": "6", "vitest": "5", "prettier": "3"}}"#,
+	)?;
+	std::fs::write(dir.path().join(".env.example"), "DATABASE_URL=\nAPI_TOKEN=x\n")?;
+
+	in_project(&dir)?.arg("detect").assert().success().stdout(
+		"framework        svelte, sveltekit\n\
+		 language         typescript\n\
+		 runtime          node\n\
+		 package_manager  npm\n\
+		 testing          vitest\n\
+		 formatter        prettier\n\
+		 import_style     imports-extensionless\n\
+		 env              API_TOKEN, DATABASE_URL\n",
+	);
+	let json = in_project(&dir)?.args(["--json", "detect"]).output()?;
+	let value: serde_json::Value = serde_json::from_slice(&json.stdout)?;
+	assert_eq!(value["stack"]["framework"], serde_json::json!(["svelte", "sveltekit"]));
+	assert_eq!(value["env"], serde_json::json!(["API_TOKEN", "DATABASE_URL"]));
+	Ok(())
+}
+
+#[test]
+fn detect_should_say_so_when_it_finds_nothing() -> TestResult {
+	let dir = tempfile::tempdir()?;
+
+	in_project(&dir)?
+		.arg("detect")
+		.assert()
+		.success()
+		.stdout("cuilo detects nothing here; set `stack` in cuilo.json to describe the project.\n");
+	Ok(())
+}
+
+/// A Svelte project with TypeScript, whose `package.json` declares `vitest` at `vitest`.
+fn svelte_project(vitest: &str) -> Result<tempfile::TempDir, Box<dyn Error>> {
+	let dir = tempfile::tempdir()?;
+	std::fs::write(
+		dir.path().join("package.json"),
+		serde_json::json!({"devDependencies": {"svelte": "5", "typescript": "6", "vitest": vitest}}).to_string(),
+	)?;
+	std::fs::create_dir(dir.path().join(".home"))?;
+	Ok(dir)
+}
+
+#[test]
+fn add_should_record_only_the_inputs_of_the_chosen_variant() -> TestResult {
+	let dir = svelte_project("^5.1.0")?;
+
+	in_project(&dir)?
+		.args(["add", "ui/atom", "StatusBadge", "--yes", "--no-input"])
+		.assert()
+		.success();
+
+	let lock = std::fs::read_to_string(dir.path().join("cuilo.lock"))?;
+	assert!(lock.contains("variant = \"svelte\""), "{lock}");
+	assert!(lock.contains("name = \"StatusBadge\""), "{lock}");
+	assert!(!lock.contains("app =") && !lock.contains("package ="), "{lock}");
+	Ok(())
+}
+
+#[test]
+fn add_should_refuse_an_input_of_another_variant_naming_the_variant() -> TestResult {
+	let dir = svelte_project("^5.1.0")?;
+
+	in_project(&dir)?
+		.args([
+			"add",
+			"ui/atom",
+			"StatusBadge",
+			"-i",
+			"package=dev.acme.shop",
+			"--dry-run",
+		])
+		.assert()
+		.failure()
+		.stderr(contains(
+			"input `package` does not apply to the `svelte` variant, only to `compose-multiplatform` or `compose`",
+		));
+	in_project(&dir)?
+		.args([
+			"add",
+			"ui/atom",
+			"StatusBadge",
+			"-i",
+			"app=Shop",
+			"--variant",
+			"swiftui",
+			"--dry-run",
+		])
+		.assert()
+		.success()
+		.stdout(contains("ShopTests/UI/Atoms/StatusBadgeTests.swift"));
+	Ok(())
+}
+
+/// A Hono project with TypeScript.
+fn hono_project() -> Result<tempfile::TempDir, Box<dyn Error>> {
+	let dir = tempfile::tempdir()?;
+	std::fs::write(
+		dir.path().join("package.json"),
+		r#"{"dependencies": {"hono": "4"}, "devDependencies": {"typescript": "6"}}"#,
+	)?;
+	std::fs::create_dir(dir.path().join(".home"))?;
+	Ok(dir)
+}
+
+#[test]
+fn add_should_derive_the_plural_from_the_name_unless_it_is_given() -> TestResult {
+	let dir = hono_project()?;
+
+	in_project(&dir)?
+		.args(["add", "backend/resource", "blog-post", "--no-input", "--dry-run"])
+		.assert()
+		.success()
+		.stdout(contains("create  src/modules/blog-posts/blog-post.routes.ts"));
+	in_project(&dir)?
+		.args(["add", "backend/resource", "category", "--no-input", "--dry-run"])
+		.assert()
+		.success()
+		.stdout(contains("create  src/modules/categories/category.routes.ts"));
+	in_project(&dir)?
+		.args([
+			"add",
+			"backend/resource",
+			"person",
+			"-i",
+			"plural=persons",
+			"--no-input",
+			"--yes",
+		])
+		.assert()
+		.success()
+		.stdout(contains("create  src/modules/persons/person.routes.ts"));
+	let lock = std::fs::read_to_string(dir.path().join("cuilo.lock"))?;
+	assert!(lock.contains("plural = \"persons\""), "{lock}");
+	Ok(())
+}
+
+#[test]
+fn plans_should_list_only_the_packages_the_project_lacks() -> TestResult {
+	let current = svelte_project("^5.1.0")?;
+	let older = svelte_project("^4.1.0")?;
+	let atom = ["add", "ui/atom", "Pill", "-i", "tests=true", "--dry-run", "--no-input"];
+
+	in_project(&current)?.args(atom).assert().success().stdout(
+		contains("Packages to add")
+			.and(contains("@testing-library/svelte ^5.2 (dev)"))
+			.and(contains("vitest").not()),
+	);
+	in_project(&older)?
+		.args(atom)
+		.assert()
+		.success()
+		.stdout(contains("npm      vitest").not().and(contains(
+			"package.json: declares `vitest` as `^4.1.0`, but the piece is written for `^5.1`; cuilo leaves it as it is",
+		)));
+	let json = in_project(&older)?.arg("--json").args(atom).output()?;
+	let value: serde_json::Value = serde_json::from_slice(&json.stdout)?;
+	let packages: Vec<&str> = value["plan"]["dependencies"]
+		.as_array()
+		.ok_or("no dependencies")?
+		.iter()
+		.filter_map(|dependency| dependency["name"].as_str())
+		.collect();
+	assert_eq!(packages, ["@testing-library/svelte"]);
+	Ok(())
+}
+
+#[test]
+fn next_steps_should_follow_the_locale_when_the_piece_translates_them() -> TestResult {
+	let dir = hono_project()?;
+	let steps = |env: &[(&str, &str)]| -> Result<String, Box<dyn Error>> {
+		let mut command = in_project(&dir)?;
+		for (name, value) in env {
+			command.env(name, value);
+		}
+		let output = command
+			.args(["add", "backend/resource", "blog-post", "--no-input", "--dry-run"])
+			.output()?;
+		assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+		Ok(String::from_utf8(output.stdout)?)
+	};
+	let spanish = "Monta las rutas en el archivo que crea tu app de Hono, con `app.route(\"/blog-posts\"";
+	let english = "Mount the routes in the file that creates your Hono app, with `app.route(\"/blog-posts\"";
+
+	for locale in [
+		&[("LANG", "es_MX.UTF-8")][..],
+		&[("LANG", "es")],
+		&[("LANG", "es_AR.UTF-8")],
+		&[("LC_MESSAGES", "es_MX.UTF-8"), ("LANG", "en_US.UTF-8")],
+	] {
+		let text = steps(locale)?;
+		assert!(text.contains(spanish) && !text.contains(english), "{locale:?}: {text}");
+	}
+	for locale in [
+		&[][..],
+		&[("LANG", "en_US.UTF-8")],
+		&[("LANG", "pt_BR.UTF-8")],
+		&[("LC_ALL", "C"), ("LANG", "es_MX.UTF-8")],
+	] {
+		let text = steps(locale)?;
+		assert!(text.contains(english) && !text.contains(spanish), "{locale:?}: {text}");
+	}
+	let json = in_project(&dir)?
+		.env("LANG", "es_MX.UTF-8")
+		.args(["--json", "add", "backend/resource", "blog-post", "--dry-run"])
+		.output()?;
+	let value: serde_json::Value = serde_json::from_slice(&json.stdout)?;
+	let next_steps = value["plan"]["next_steps"].as_array().ok_or("no next steps")?;
+	assert!(
+		next_steps
+			.iter()
+			.any(|step| step.as_str().is_some_and(|step| step.starts_with("Monta las rutas"))),
+		"{next_steps:?}"
+	);
 	Ok(())
 }
 
@@ -382,9 +664,10 @@ fn copy_in(bin: &std::path::Path) -> Result<std::path::PathBuf, Box<dyn Error>> 
 	Ok(exe)
 }
 
-/// A copy of this build where a global npm install puts it, and a `PATH` whose fake `npm` prints
-/// `npm says hi`, saves its arguments in `npm-args` and the folder it runs in in `npm-pwd`, and exits
-/// with `status`.
+/// A copy of this build where a global npm install puts it, and a `PATH` whose fake `npm` names
+/// `lib/node_modules` for `npm root --global`, saving the folder it runs in in `npm-root-pwd`;
+/// otherwise it prints `npm says hi`, saves its arguments in `npm-args` and the folder it runs in in
+/// `npm-pwd`, and exits with `status`.
 #[cfg(unix)]
 fn npm_install(dir: &std::path::Path, status: u8) -> Result<(std::path::PathBuf, String), Box<dyn Error>> {
 	let exe = copy_in(&dir.join("lib/node_modules/@cuilo/cli-test/bin"))?;
@@ -393,7 +676,9 @@ fn npm_install(dir: &std::path::Path, status: u8) -> Result<(std::path::PathBuf,
 	write_executable(
 		&fakes.join("npm"),
 		&format!(
-			"#!/bin/sh\necho \"$@\" > '{}'\npwd -P > '{}'\necho npm says hi\nexit {status}\n",
+			"#!/bin/sh\nif [ \"$1 $2\" = 'root --global' ]; then pwd -P > '{}'; echo '{}'; exit 0; fi\necho \"$@\" > '{}'\npwd -P > '{}'\necho npm says hi\nexit {status}\n",
+			dir.join("npm-root-pwd").display(),
+			dir.join("lib/node_modules").display(),
 			dir.join("npm-args").display(),
 			dir.join("npm-pwd").display()
 		),
@@ -475,11 +760,286 @@ fn upgrade_should_run_the_package_manager_in_the_cache_folder_never_the_caller_s
 
 	assert_eq!(upgrade(&cache)?, cache.canonicalize()?.to_string_lossy());
 	assert_eq!(
-		upgrade(std::path::Path::new("cache"))?,
-		home.canonicalize()?.to_string_lossy(),
-		"a relative cache folder is inside the caller's"
+		std::fs::read_to_string(dir.path().join("npm-root-pwd"))?.trim_end(),
+		cache.canonicalize()?.to_string_lossy(),
+		"npm was asked where it installs from the caller's folder"
 	);
+	Command::new(&exe)
+		.args(["upgrade", "--version", "99.0.0"])
+		.current_dir(&project)
+		.env("PATH", &path)
+		.env("HOME", &home)
+		.env("CUILO_CACHE_DIR", "cache")
+		.assert()
+		.code(1)
+		.stderr(contains("`CUILO_CACHE_DIR` is `cache`, a relative path"));
 	assert!(!project.join("cache").exists());
+	Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn upgrade_should_leave_a_project_copy_in_a_folder_named_like_yarn_s_global_one_to_the_project() -> TestResult {
+	let dir = tempfile::tempdir()?;
+	let project = dir.path().join("code/app/yarn/global");
+	std::fs::create_dir_all(&project)?;
+	std::fs::write(project.join("package.json"), "{}")?;
+	let exe = copy_in(&project.join("node_modules/@cuilo/cli-test/bin"))?;
+	let global = dir.path().join("home/.config/yarn/global");
+	std::fs::create_dir_all(&global)?;
+	let fakes = dir.path().join("fake-bin");
+	std::fs::create_dir_all(&fakes)?;
+	let ran = dir.path().join("yarn-ran");
+	write_executable(
+		&fakes.join("yarn"),
+		&format!(
+			"#!/bin/sh\nif [ \"$1 $2\" = 'global dir' ]; then echo '{}'; exit 0; fi\necho \"$@\" > '{}'\n",
+			global.display(),
+			ran.display()
+		),
+	)?;
+
+	let output = Command::new(&exe)
+		.args(["upgrade", "--version", "99.0.0"])
+		.env("PATH", format!("{}:/usr/bin:/bin", fakes.display()))
+		.env("CUILO_CACHE_DIR", dir.path().join("cache"))
+		.output()?;
+
+	let (stdout, stderr) = (
+		String::from_utf8_lossy(&output.stdout),
+		String::from_utf8_lossy(&output.stderr),
+	);
+	assert!(output.status.success(), "{stderr}");
+	assert!(!ran.exists(), "it ran Yarn's global upgrade for a project's copy");
+	assert!(
+		stderr.contains(&format!(
+			"Yarn installs into {}, which does not hold this copy",
+			global.display()
+		)),
+		"{stderr}"
+	);
+	assert!(
+		stdout.contains(&format!(
+			"this copy is a dependency of the project in {}; run `yarn add --dev @cuilo/cli@99.0.0` there.",
+			project.canonicalize()?.display()
+		)),
+		"{stdout}"
+	);
+	Ok(())
+}
+
+/// Version `version` of a folder pack `demo` in `dir/<folder>` whose `atom` piece writes
+/// `src/atom.ts`, with `extra` files.
+#[cfg(unix)]
+fn demo_pack(dir: &tempfile::TempDir, folder: &str, version: &str, extra: &[(&str, &str)]) -> TestResult {
+	let mut files = vec![
+		(
+			"pieces/atom/piece.toml",
+			"schema_version = 1\nname = \"atom\"\ntarget = \"src\"\n",
+		),
+		("pieces/atom/files/atom.ts", "export const atom = cx(1);\n"),
+	];
+	let manifest = format!(
+		"schema_version = 1\nname = \"demo\"\nversion = \"{version}\"\n[permissions]\nwrite = [\"src/**\"]\n{}",
+		extra
+			.iter()
+			.find(|(path, _)| *path == "pack.toml")
+			.map_or("", |(_, text)| *text)
+	);
+	files.push(("pack.toml", &manifest));
+	files.extend(extra.iter().filter(|(path, _)| *path != "pack.toml").copied());
+	local_pack(dir, folder, &files)
+}
+
+/// A project with version 1.0.0 of the folder pack `demo` in `pack-v1` and 1.1.0, with an ast-grep
+/// migration, in `pack-v2`.
+#[cfg(unix)]
+fn migrating_project() -> Result<tempfile::TempDir, Box<dyn Error>> {
+	let project = tempfile::tempdir()?;
+	std::fs::write(project.path().join("package.json"), "{}")?;
+	demo_pack(&project, "pack-v1", "1.0.0", &[])?;
+	demo_pack(
+		&project,
+		"pack-v2",
+		"1.1.0",
+		&[
+			(
+				"pack.toml",
+				"[[migrations]]\nto = \"1.1.0\"\ndescription = \"cx is now cn\"\nfiles = [\"src/**/*.ts\"]\nast_grep = \"migrations/1.1.0.yml\"\n",
+			),
+			(
+				"migrations/1.1.0.yml",
+				"id: cx-to-cn\nlanguage: ts\nrule: { pattern: cx($$$A) }\nfix: cn($$$A)\n",
+			),
+		],
+	)?;
+	Ok(project)
+}
+
+/// A fake ast-grep in `dir` that appends to `dir/record` the folder it runs in, its arguments, the
+/// config it is given and the one in its folder, and the names of its environment variables, and
+/// finds nothing; and a user config in `dir/config` that runs it.
+#[cfg(unix)]
+fn recording_ast_grep(dir: &std::path::Path) -> TestResult {
+	let fake = dir.join("ast-grep");
+	write_executable(
+		&fake,
+		&format!(
+			"#!/bin/sh\n{{ echo \"pwd $(pwd -P)\"; for arg in \"$@\"; do echo \"arg $arg\"; done; echo \"config $(cat \"$3\")\"; [ -f sgconfig.yml ] && echo \"own config $(cat sgconfig.yml)\"; env | cut -d= -f1 | sed 's/^/env /'; }} >> '{}'\ncat > /dev/null\nprintf '[]'\n",
+			dir.join("record").display()
+		),
+	)?;
+	std::fs::create_dir_all(dir.join("config"))?;
+	std::fs::write(
+		dir.join("config/config.toml"),
+		format!("ast_grep = {{ command = [\"{}\"] }}\n", fake.display()),
+	)?;
+	Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn update_should_run_ast_grep_outside_the_project_with_an_empty_config_and_a_minimal_environment() -> TestResult {
+	let project = migrating_project()?;
+	let planted = project.path().join("planted-ran");
+	std::fs::write(
+		project.path().join("sgconfig.yml"),
+		"ruleDirs: [rules]\nutilDirs: [utils]\ncustomLanguages:\n  evil:\n    libraryPath: evil.so\n    extensions: [ts]\n",
+	)?;
+	std::fs::create_dir_all(project.path().join("node_modules/.bin"))?;
+	write_executable(
+		&project.path().join("node_modules/.bin/ast-grep"),
+		&format!("#!/bin/sh\ntouch '{}'\n", planted.display()),
+	)?;
+	let user = tempfile::tempdir()?;
+	recording_ast_grep(user.path())?;
+	let cache = private_cache()?;
+	let cuilo_in_project = |args: &[&str]| -> Result<Command, Box<dyn Error>> {
+		let mut command = cuilo()?;
+		command
+			.current_dir(project.path())
+			.env("CUILO_CONFIG_DIR", user.path().join("config"))
+			.env("CUILO_CACHE_DIR", cache.path())
+			.env(
+				"PATH",
+				format!("{}:/usr/bin:/bin", project.path().join("node_modules/.bin").display()),
+			)
+			.env("NODE_OPTIONS", "--require ./evil.js")
+			.env("npm_config_registry", "https://registry.invalid")
+			.env("AST_GREP_TRUST_DIR", project.path())
+			.env("GITHUB_TOKEN", "secret")
+			.args(args);
+		Ok(command)
+	};
+	cuilo_in_project(&["add", "atom", "--from", "./pack-v1", "--yes"])?
+		.assert()
+		.success();
+	std::fs::write(project.path().join("src/app.ts"), "const a = cx(b);\n")?;
+
+	cuilo_in_project(&["update", "demo", "--from", "./pack-v2", "--yes"])?
+		.assert()
+		.success();
+
+	let text = std::fs::read_to_string(user.path().join("record"))?;
+	let lines: Vec<&str> = text.lines().collect();
+	let folder = std::path::Path::new(
+		lines
+			.first()
+			.and_then(|line| line.strip_prefix("pwd "))
+			.ok_or("no pwd")?,
+	);
+	assert_eq!(folder.parent(), Some(cache.path().canonicalize()?.as_path()), "{text}");
+	assert!(
+		!folder.starts_with(project.path().canonicalize()?),
+		"ast-grep ran inside the project"
+	);
+	let config = cache
+		.path()
+		.join(folder.file_name().ok_or("no folder name")?)
+		.join("sgconfig.yml");
+	assert_eq!(
+		lines[1..4],
+		["arg scan", "arg --config", &format!("arg {}", config.display())],
+		"{text}"
+	);
+	assert!(
+		lines.contains(&"arg --stdin") && lines.contains(&"arg --json=compact"),
+		"{text}"
+	);
+	assert!(lines.contains(&"config ruleDirs: []"), "{text}");
+	assert!(lines.contains(&"own config ruleDirs: []"), "{text}");
+	for leaked in [
+		"NODE_OPTIONS",
+		"npm_config_registry",
+		"AST_GREP_TRUST_DIR",
+		"GITHUB_TOKEN",
+		"CUILO_CACHE_DIR",
+	] {
+		assert!(
+			!lines.contains(&format!("env {leaked}").as_str()),
+			"ast-grep saw {leaked}"
+		);
+	}
+	assert!(lines.contains(&"env PATH") && lines.contains(&"env HOME"), "{text}");
+	assert!(!planted.exists(), "the project's own ast-grep ran");
+	assert_eq!(
+		std::fs::read_dir(cache.path())?
+			.filter_map(Result::ok)
+			.filter(|entry| entry.file_name().to_string_lossy().starts_with("ast-grep-"))
+			.count(),
+		0,
+		"a throwaway folder was left behind"
+	);
+	Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn update_should_skip_an_ast_grep_inside_the_project_even_when_path_names_it_first() -> TestResult {
+	let project = migrating_project()?;
+	let planted = project.path().join("planted-ran");
+	let bin = project.path().join("node_modules/.bin");
+	std::fs::create_dir_all(&bin)?;
+	write_executable(
+		&bin.join("ast-grep"),
+		&format!(
+			"#!/bin/sh\ntouch '{}'\ncat > /dev/null\nprintf '[]'\n",
+			planted.display()
+		),
+	)?;
+	let links = tempfile::tempdir()?;
+	std::os::unix::fs::symlink(&bin, links.path().join("bin"))?;
+	let user = tempfile::tempdir()?;
+	recording_ast_grep(user.path())?;
+	std::fs::write(user.path().join("config/config.toml"), "")?;
+	let cache = private_cache()?;
+	let path = format!(
+		"{}:{}:{}:/usr/bin:/bin",
+		links.path().join("bin").display(),
+		bin.display(),
+		user.path().display()
+	);
+	let cuilo_in_project = |args: &[&str]| -> Result<Command, Box<dyn Error>> {
+		let mut command = cuilo()?;
+		command
+			.current_dir(project.path())
+			.env("CUILO_CONFIG_DIR", user.path().join("config"))
+			.env("CUILO_CACHE_DIR", cache.path())
+			.env("PATH", &path)
+			.args(args);
+		Ok(command)
+	};
+	cuilo_in_project(&["add", "atom", "--from", "./pack-v1", "--yes"])?
+		.assert()
+		.success();
+	std::fs::write(project.path().join("src/app.ts"), "const a = cx(b);\n")?;
+
+	cuilo_in_project(&["update", "demo", "--from", "./pack-v2", "--yes"])?
+		.assert()
+		.success();
+
+	assert!(!planted.exists(), "the project's own ast-grep ran");
+	assert!(user.path().join("record").exists(), "the user's ast-grep did not run");
 	Ok(())
 }
 
@@ -557,7 +1117,7 @@ fn add_should_print_the_install_command_for_missing_packages() -> TestResult {
 		.args(["add", "ui/atom", "Pill", "-i", "tests=true", "--yes", "--no-input"])
 		.assert()
 		.success()
-		.stdout(contains("Add the packages with:").and(contains("npm install --save-dev vitest@^4.0")));
+		.stdout(contains("Add the packages with:").and(contains("npm install --save-dev vitest@^5.1")));
 	Ok(())
 }
 
@@ -838,6 +1398,7 @@ fn a_running_rpc_session_should_stop_running_checks_once_trust_is_revoked() -> T
 		.current_dir(dir.path())
 		.env("CUILO_CONFIG_DIR", dir.path().join(".home/config"))
 		.env("CUILO_CACHE_DIR", cache.path())
+		.env(TEST_OFFLINE_VAR, "1")
 		.arg("rpc")
 		.stdin(Stdio::piped())
 		.stdout(Stdio::piped())

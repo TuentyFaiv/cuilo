@@ -18,7 +18,7 @@ When cuilo writes a file, `cuilo.lock` records the SHA-256 of what it wrote as t
 | Edited, and dropped by the pack | Stays as you left it and is no longer tracked                            |
 | Deleted by you                  | Stays deleted                                                            |
 
-The update also creates files new in this version and adds pieces it newly requires. Inputs carry over, and new inputs take their defaults. Text a patch inserted into your own files is replaced, unless you edited it. That includes the wiring of a piece you added with `--wire`. A piece you added without wiring never gets it from an update. When a wiring patch no longer fits, for example because you changed its anchor line, the update leaves that file as it is and notes why. A piece the new version dropped keeps its files. The plan notes the dropped pieces and the patches it left alone.
+The update also creates files new in this version and adds pieces it newly requires. Inputs carry over, and new inputs take their defaults. Text a patch inserted into your own files is replaced, unless you edited it; text the file already had before the piece, which the patch only relied on, stays. That includes the wiring of a piece you added with `--wire`. A piece you added without wiring never gets it from an update. When a wiring patch no longer fits, for example because you changed its anchor line, the update leaves that file as it is and notes why. A piece the new version dropped keeps its files. The plan notes the dropped pieces and the patches it left alone.
 
 If `.cuilo/` has no copy of an original, for example in a fresh clone (the folder is not committed), cuilo rebuilds it by rendering the old version from the source in the lockfile. It uses the rebuilt file only if its hash matches `base`. When neither works, an edited file cannot be merged:
 
@@ -129,6 +129,8 @@ The plan was rejected:
   cuilo.lock: this migration needs `ast-grep`; install it, set `ast_grep` in your user config, or update without migrations
 ```
 
+ast-grep runs in your cuilo cache folder, with an empty config of cuilo's own and few environment variables, so the project's `sgconfig.yml` and `node_modules` can't change what it does, even through `bunx @ast-grep/cli`. See [your own tools](/security/#your-own-tools).
+
 `--no-migrate` updates without running them. The lockfile then records the new version, so a later update does not run them either. To write migrations, see [Write a pack](/packs/write-a-pack/).
 
 ## Check the result
@@ -147,3 +149,63 @@ src/cards/profile-card.tsx:6 is from the pack (line 5 of the original); cards 1.
 ```
 
 `cuilo undo` restores the previous version of every file and the lockfile. To run the project's checks before applying, add `--verify`. See [Verify a plan](/guides/verify/). For every flag, see the [`cuilo update` reference](/reference/cli/update/).
+
+## Propose your edits upstream
+
+When an edit you made to a generated file would help everyone who uses the pack, `cuilo pack propose` turns it back into an edit of the pack's own templates. Name the piece as for [`cuilo remove`](/reference/cli/remove/): `pack/piece`, a piece name and its `name` input, an instance id from `cuilo status --json`, or every piece of a pack with `--pack`. Here an atom from the official `ui` pack in a SvelteKit project got a new tone:
+
+```sh
+cuilo pack propose ui/atom status-badge
+```
+
+```text
+Wrote .cuilo/proposals/ui-atom-ac558820d1.patch: your edits to ui/atom status-badge, on the templates of ui 0.2.0 (official:ui).
+Mapped, each rendered back to your lines with the piece's inputs:
+  pieces/atom/files/svelte/example-atom/example-atom.svelte
+    src/ui/atoms/status-badge/status-badge.svelte:2, `statusBadge` → `exampleAtom` (name), `StatusBadge` → `ExampleAtom` (name)
+    src/ui/atoms/status-badge/status-badge.svelte:37
+Needs a hand edit, not in the patch:
+  src/ui/atoms/status-badge/status-badge.svelte:20 (pieces/atom/files/svelte/example-atom/example-atom.svelte): the template edit does not render back to your lines: they hold an example or an `@cuilo` directive of the template, or text that the inputs' values do not explain
+    --- a/src/ui/atoms/status-badge/status-badge.svelte
+    +++ b/src/ui/atoms/status-badge/status-badge.svelte
+    @@ -16,7 +17,7 @@
+    ...
+The patch's paths are in the pack's folder, where `pack.toml` is; apply it there with `git apply`.
+```
+
+The patch is a unified diff of the templates of the version `cuilo.lock` pins, with paths as the pack's repository lays them out, such as `pieces/atom/files/svelte/…`. A `#` preamble lists the edits that need a hand edit, with their diffs, and `git apply` skips it. Nothing in the project changes: the patch goes to `.cuilo/proposals/`, or to the file `--out` names, and `--json` reports the same as JSON.
+
+### How edits map onto templates
+
+cuilo compares each generated file with what it wrote, the copy in `.cuilo/objects` or the original rebuilt from the pinned version as for an update, and maps each changed hunk onto the template lines it came from. A file that differs only in its line endings, as a `core.autocrlf` checkout leaves it, counts as unedited, and the patch keeps the template's own line endings.
+
+- Plain text maps line for line, and text a line already had keeps the template's own spelling.
+- An input's value in new text, in any case form the template replacement writes (`status-badge`, `StatusBadge`, `STATUS_BADGE`, or the value of a `plural` input), becomes the example that renders to it. It counts when it's a word of its own or the start or end of an identifier, as in `useStatusBadge`. The value of a number or one-word example counts only as a whole word.
+
+Then cuilo proves each mapping: it renders the edited template with the piece's inputs and variant and checks that it gives your lines back. With `--pack`, edits of several pieces can land in one template, so cuilo proves the combined template again for every one of those pieces. An edit that cuilo can't map unambiguously, or that fails the proof, is listed as needing a hand edit, with its diff, and stays out of the patch. That happens when:
+
+- a value could come from more than one example, as `card` comes from both `myCard` and `my-card`, or when values overlap, or a value sits inside a longer word;
+- new lines fall next to an `@cuilo if` block, where they could go inside or outside it;
+- cuilo's import style or your formatter changed the lines after rendering;
+- the new lines add a relative import with the extension your project's import style writes, such as `./format.js`: the template should import `./format`, so that each project gets its own style;
+- the new lines hold an example itself, or an `@cuilo` directive;
+- another piece's edit changes the same template lines differently, or the combined template no longer renders back to your lines.
+
+Some edits are never proposed, and the output lists them as such: edits to the text a piece's patches inserted into other files (imports, anchors, CSS and env variables), files you added among the piece's files, and generated files you deleted. Text that another piece's patch inserted into a generated file doesn't count as your edit.
+
+Pieces from [registry items](/packs/registry-items/) can't be proposed at all. cuilo builds their pack from the items in each project, so a patch of that pack wouldn't apply to the items upstream. `cuilo pack propose` lists their edited files under `Not proposed:`, writes no patch, and leaves the edits for you to send to the items' maintainers.
+
+### Open a pull request
+
+`--pr` opens the patch as a pull request on the pack's repository with the GitHub CLI, `gh`, from your fork, as [`cuilo pack publish --list`](/packs/directory/) does:
+
+| The pack comes from                                                                 | The pull request goes to                                                      |
+| ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| The official packs                                                                  | `TuentyFaiv/cuilo`, in `packs/<pack>/`                                        |
+| `gh:owner/repo/folder@tag`                                                          | That repository and folder                                                    |
+| A namespace in `sources` that points to a `gh:` repository, with `@*` or at one tag | That repository, in `packs/<pack>/` or at its root, as the namespace loads it |
+| A pack the community directory lists from a GitHub repository                       | The repository and folder of its listing                                      |
+
+The repository comes from the source cuilo loaded the pack from, never from `cuilo.lock`. If `cuilo.lock` records another source for the pinned version, `cuilo pack propose` still maps your edits and writes the patch, and warns with both sources, which `--json` lists under `notes`. `--pr` then opens no pull request: the lockfile may have been edited, so cuilo says so with both sources, exits with `1` and keeps the patch. cuilo runs the `gh` on your `PATH` and never one inside the project, such as `node_modules/.bin/gh`. Before it writes anything, cuilo reads each template from the repository's default branch. A template that changed since the version you pinned, or that is gone, is left out of the pull request, with a note: cuilo never overwrites newer work upstream. Then cuilo shows the patch and asks `Open this pull request?`. Without a terminal, pass `--yes`. The pull request names the piece, the pack version and the edits that need a hand edit.
+
+Packs from a folder, a `git:` repository or a plain tarball can't use `--pr`. cuilo says why, exits with `1` and keeps the patch, for you to send to the pack's maintainers. `cuilo pack propose` has no MCP tool or RPC method, since it runs `gh` and reaches the network: run it in a terminal. For every flag, see the [`cuilo pack propose` reference](/reference/cli/pack/#cuilo-pack-propose).

@@ -18,7 +18,10 @@ const CHANGELOGS: [(&str, &str); 2] = [
 ];
 
 /// The docs site that the changelog's root-relative links point into.
-const SITE: &str = "https://cuilo.dev";
+pub(crate) const SITE: &str = "https://cuilo.dev";
+
+/// The docs site's folder of JSON Schemas: `v<version>/` for each version, and `latest/`.
+pub(crate) const SITE_SCHEMAS: &str = "apps/docs/public/schemas";
 
 /// A release target and its npm package.
 #[derive(Clone, Copy, Debug)]
@@ -317,6 +320,13 @@ pub(crate) fn check() -> Result<Vec<String>, String> {
 		));
 	}
 	let key = release_key(&root)?;
+	let packs_key = read(&root.join("crates/cuilo-packs/release-key.pub"))?;
+	if packs_key.trim() != key {
+		problems.push(
+			"crates/cuilo-packs/release-key.pub, which checks the revocation list, is not crates/cuilo/release-key.pub"
+				.to_owned(),
+		);
+	}
 	let shell = read(&root.join("install/install.sh"))?;
 	let powershell = read(&root.join("install/install.ps1"))?;
 	let cargo = read(&root.join("crates/cuilo/Cargo.toml"))?;
@@ -372,7 +382,69 @@ pub(crate) fn blockers() -> Result<Vec<String>, String> {
 			Some(_) => {}
 		}
 	}
+	let newest = changelog_versions(&root)?.into_iter().next();
+	match newest {
+		Some(newest) if newest.version != VERSION => blockers.push(format!(
+			"{}'s newest section is {}, but the workspace version is {VERSION}; bump the version (RELEASING.md)",
+			CHANGELOGS[0].0, newest.version
+		)),
+		_ => {
+			let folder = format!("{SITE_SCHEMAS}/v{VERSION}");
+			if schema_files(&root.join(&folder))? != schema_files(&root.join("schemas"))? {
+				blockers.push(format!(
+					"{folder} is missing or differs from schemas/; run `cargo xtask docs` (RELEASING.md)"
+				));
+			}
+		}
+	}
 	Ok(blockers)
+}
+
+/// A version the English changelog has a section for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Listed {
+	/// The version, e.g. `2.0.0-alpha.1`.
+	pub(crate) version: String,
+	/// Whether its heading has a release date instead of "unreleased".
+	pub(crate) released: bool,
+}
+
+/// Every version the English changelog has a section for, newest first.
+pub(crate) fn changelog_versions(root: &Path) -> Result<Vec<Listed>, String> {
+	let (path, unreleased) = CHANGELOGS[0];
+	Ok(versions_in(&read(&root.join(path))?, unreleased))
+}
+
+/// The versions of `changelog`'s `## <version> (…)` headings, in order.
+fn versions_in(changelog: &str, unreleased: &str) -> Vec<Listed> {
+	changelog
+		.lines()
+		.filter_map(|line| {
+			let heading = line.strip_prefix("## ")?;
+			let version = heading.split_whitespace().next()?;
+			semver::Version::parse(version).ok()?;
+			Some(Listed {
+				version: version.to_owned(),
+				released: !heading.contains(unreleased),
+			})
+		})
+		.collect()
+}
+
+/// The `*.schema.json` files in `dir` with their text, by name; empty when the folder is missing.
+pub(crate) fn schema_files(dir: &Path) -> Result<BTreeMap<String, String>, String> {
+	let Ok(entries) = fs::read_dir(dir) else {
+		return Ok(BTreeMap::new());
+	};
+	let mut files = BTreeMap::new();
+	for entry in entries {
+		let entry = entry.map_err(|error| format!("could not list {}: {error}", dir.display()))?;
+		let name = entry.file_name().to_string_lossy().into_owned();
+		if name.ends_with(".schema.json") {
+			files.insert(name, read(&entry.path())?);
+		}
+	}
+	Ok(files)
 }
 
 /// This version's GitHub Release notes: its section of the English changelog.
@@ -443,6 +515,39 @@ mod tests {
 		);
 		assert_eq!(section(changelog, "2.0.0").map(|(_, body)| body), Some("\nFirst.\n"));
 		assert_eq!(section(changelog, "2.0"), None);
+	}
+
+	#[test]
+	fn versions_in_should_list_version_headings_newest_first() {
+		let changelog = "---\ntitle: Changelog\n---\n\n## 2.0.1 (unreleased)\n\n- a\n\n## Notes\n\n## 2.0.0 (2027-01-01)\n";
+
+		assert_eq!(
+			versions_in(changelog, "unreleased"),
+			[
+				Listed {
+					version: "2.0.1".to_owned(),
+					released: false
+				},
+				Listed {
+					version: "2.0.0".to_owned(),
+					released: true
+				}
+			]
+		);
+	}
+
+	#[test]
+	fn every_changelog_version_should_have_its_published_schemas() -> Result<(), String> {
+		let root = root();
+		for listed in changelog_versions(&root)? {
+			let folder = root.join(SITE_SCHEMAS).join(format!("v{}", listed.version));
+			assert!(
+				!schema_files(&folder)?.is_empty(),
+				"{} has no schemas",
+				folder.display()
+			);
+		}
+		Ok(())
 	}
 
 	#[test]

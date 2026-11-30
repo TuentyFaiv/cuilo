@@ -1,4 +1,6 @@
 ---
+import { DIRECTORY_REPOSITORY } from "@cuilo/sdk";
+
 import type { LucideName } from "../lucide-icons";
 
 import "../../styles/directory.css";
@@ -17,13 +19,13 @@ import {
 	TRUST_ICONS,
 	variantStacks,
 } from "../../packs";
-import { addCommand } from "../../pieces";
+import { addCommand, fromFlags } from "../../pieces";
 import { parentSection } from "../../sections";
 import { compareVariants } from "../../stack-priority";
 import LucideIcon from "../lucide-icon.astro";
 
 interface Props {
-	/** The pack to show, by name. */
+	/** The pack to show: an official pack's name, or a community pack's `namespace/name`. */
 	name: string;
 }
 
@@ -42,6 +44,11 @@ const packIcons: Record<string, LucideName> = { ui: "layout-grid", backend: "ser
 /** Icon sizes in pixels, from the design. */
 const iconSize = { crumb: 13, tile: 32, tier: 13, copy: 14, folder: 14, note: 14 } as const;
 const builtIn = isBuiltIn(pack);
+/** The flags that load a community pack for `cuilo add`. */
+const from = builtIn ? "" : fromFlags(pack.id, pack.tier);
+const { listing } = pack;
+/** How many characters of a commit the page shows. */
+const commitLength = 7;
 const trust = packTrust(pack);
 const stacks = packStacks(pack);
 const install = installCommand(pack);
@@ -49,9 +56,14 @@ const install = installCommand(pack);
 const pieces = pack.pieces.map((piece) => ({
 	...piece,
 	description: describe(piece, locale),
-	inputs: piece.inputs.map((input) => ({ ...input, description: describe(input, locale) })),
+	inputs: piece.inputs.map((input) => ({
+		...input,
+		description: describe(input, locale),
+		only: input.variants.length > 0 ? variantStacks(input.variants) : [],
+		pluralOf: input.derived?.transform === "plural" ? input.derived.from : undefined,
+	})),
 	path: `${pack.name}/${piece.name}`,
-	command: addCommand(pack.name, piece),
+	command: isBuiltIn(pack) ? addCommand(pack.name, piece) : `${addCommand(pack.name, piece)} ${from}`,
 	output: exampleOutput(piece.examples),
 	stacks: pieceStacks(piece),
 }));
@@ -90,12 +102,28 @@ const packages = pieces
 	}))
 	.filter((piece) => piece.items.length > 0);
 const globs = pack.permissions.write ?? [];
-const details = [
-	[t.packSource, pack.source],
-	[t.packVersion, pack.version],
-	[t.packLicense, pack.license ?? "—"],
-	...(builtIn ? [[t.packSignature, t.packShipsInside]] : []),
-	[t.packLockfile, t.packPinned],
+const details: { key: string; value: string; href?: string }[] = [
+	{ key: t.packSource, value: pack.source },
+	{ key: t.packVersion, value: pack.version },
+	{ key: t.packLicense, value: pack.license ?? "—" },
+	...(builtIn ? [{ key: t.packSignature, value: t.packShipsInside }] : []),
+	...(listing
+		? [
+				{ key: t.packSignature, value: t.packSignedBy.replace("{id}", listing.signer.id) },
+				...(listing.homepage ? [{ key: t.packHomepage, value: listing.homepage, href: listing.homepage }] : []),
+				{ key: t.packMaintainers, value: listing.maintainers.join(", ") },
+				...(listing.commit
+					? [
+							{
+								key: t.packListedAt,
+								value: listing.commit.slice(0, commitLength),
+								href: `https://github.com/${DIRECTORY_REPOSITORY}/tree/${listing.commit}`,
+							},
+						]
+					: []),
+			]
+		: []),
+	{ key: t.packLockfile, value: t.packPinned },
 ];
 const tabs = [
 	{ id: "pieces", label: t.packPieces, count: pieces.length },
@@ -134,7 +162,7 @@ const withCode = (text: string | null) => (text ?? "").split(CODE_SPAN);
 						<a href={localized(locale, parent.link)}>{t[parent.label]}</a>
 						<LucideIcon name="chevron-right" size={iconSize.crumb} />
 					</li>
-					<li aria-current="page">{pack.name}</li>
+					<li aria-current="page">{pack.id}</li>
 				</ol>
 			</nav>
 		)}
@@ -144,7 +172,7 @@ const withCode = (text: string | null) => (text ?? "").split(CODE_SPAN);
 			</span>
 			<div class="title-text">
 				<div class="title-line">
-					<h1 id="_top">{pack.name}</h1>
+					<h1 id="_top">{pack.id}</h1>
 					<span class:list={["cu-tier", "tier", `cu-tier--${trust}`]}>
 						<LucideIcon name={TRUST_ICONS[trust]} size={iconSize.tier} />
 						{tierLabel}
@@ -219,6 +247,16 @@ const withCode = (text: string | null) => (text ?? "").split(CODE_SPAN);
 													<span class="input-note">
 														{t.packDefault} <code>{String(input.default)}</code>
 													</span>
+												)}
+												{input.pluralOf && (
+													<span class="input-note">
+														{t.packDefaultPlural
+															.split("{input}")
+															.map((part, index) => (index > 0 ? [<code>{input.pluralOf}</code>, part] : part))}
+													</span>
+												)}
+												{input.only.length > 0 && (
+													<span class="input-note">{`${t.packOnlyFor} ${input.only.join(", ")}`}</span>
 												)}
 											</td>
 										</tr>
@@ -314,16 +352,27 @@ const withCode = (text: string | null) => (text ?? "").split(CODE_SPAN);
 			<section class="panel" id="pack-versions" data-panel="versions" aria-labelledby="pack-versions-tab">
 				<h2 class="panel-title">{t.packVersions}</h2>
 				<div class="card version-card">
-					<p class="version-row">
-						<code class="version-number">{pack.version}</code>
-						<span class="current">{t.packVersionCurrent}</span>
-						{builtIn && <span class="ships">{t.packVersionShips.replace("{version}", cli.version)}</span>}
-					</p>
-					<p class="panel-lead">{t.packVersionsNote}</p>
-					<a class="changelog" href={localized(locale, "/changelog/")}>
-						{t.packChangelog}
-						<LucideIcon name="arrow-right" size={iconSize.note} />
-					</a>
+					{(listing?.versions.map((listed) => listed.version) ?? [pack.version]).map((version) => (
+						<p class="version-row">
+							<code class="version-number">{version}</code>
+							{version === pack.version && <span class="current">{t.packVersionCurrent}</span>}
+							{builtIn && <span class="ships">{t.packVersionShips.replace("{version}", cli.version)}</span>}
+						</p>
+					))}
+					<p class="panel-lead">{listing ? t.packVersionsListed : t.packVersionsNote}</p>
+					{listing ? (
+						listing.homepage && (
+							<a class="changelog" href={listing.homepage}>
+								{t.packHomepage}
+								<LucideIcon name="arrow-right" size={iconSize.note} />
+							</a>
+						)
+					) : (
+						<a class="changelog" href={localized(locale, "/changelog/")}>
+							{t.packChangelog}
+							<LucideIcon name="arrow-right" size={iconSize.note} />
+						</a>
+					)}
 				</div>
 			</section>
 		</div>
@@ -332,10 +381,10 @@ const withCode = (text: string | null) => (text ?? "").split(CODE_SPAN);
 			<section class="card">
 				<h2>{t.packDetails}</h2>
 				<dl>
-					{details.map(([key, value]) => (
+					{details.map((detail) => (
 						<div>
-							<dt>{key}</dt>
-							<dd>{value}</dd>
+							<dt>{detail.key}</dt>
+							<dd>{detail.href ? <a href={detail.href}>{detail.value}</a> : detail.value}</dd>
 						</div>
 					))}
 				</dl>

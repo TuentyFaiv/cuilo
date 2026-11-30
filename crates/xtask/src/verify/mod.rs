@@ -503,7 +503,8 @@ impl Context {
 	}
 }
 
-/// Adds `combination` to a fresh copy of its fixture and runs the checks; returns the copy's folder.
+/// Adds `combination` to a fresh copy of its fixture, trusted as a user trusts their own project so `--install` and
+/// its formatters run, and runs the checks; returns the copy's folder.
 fn verify(combination: &Combination<'_>, context: &Context) -> Result<PathBuf, String> {
 	let stack = combination.stack;
 	let dir = context
@@ -518,6 +519,7 @@ fn verify(combination: &Combination<'_>, context: &Context) -> Result<PathBuf, S
 	eprintln!("  in {}", dir.display());
 	let mut project = Project::new(dir.clone(), context.env_for(stack));
 	install(stack, &mut project, context.latest)?;
+	project.json(&[context.cuilo_arg(), "--json", "--no-input", "trust"])?;
 	detect(stack, &project, context)?;
 	let pieces = combination
 		.first
@@ -709,7 +711,7 @@ fn add(
 	project: &mut Project,
 	context: &Context,
 ) -> Result<(), String> {
-	let inputs = inputs(piece, stack, &project.dir)?;
+	let inputs = inputs(piece, variant, stack, &project.dir)?;
 	let mut cmd: Vec<String> = [context.cuilo_arg(), "--json", "--no-input", "add"]
 		.into_iter()
 		.map(str::to_owned)
@@ -728,13 +730,37 @@ fn add(
 	);
 	let result = project.json(&cmd.iter().map(String::as_str).collect::<Vec<_>>())?;
 	in_sources(stack, &result)?;
+	let plural = recorded_input(project, &piece.name, "plural")?;
 	let added = Added {
 		piece: &piece.name,
 		target: piece.target(variant),
 		name: inputs.get("name").map(String::as_str),
-		plural: inputs.get("plural").map(String::as_str),
+		plural: plural.as_deref(),
 	};
 	stack.follow.apply(&added, project)
+}
+
+/// The value `cuilo.lock` records for the input `input` of the piece `piece` that `cuilo add` added last, such as a
+/// default derived from another input.
+fn recorded_input(project: &Project, piece: &str, input: &str) -> Result<Option<String>, String> {
+	let path = project.dir.join("cuilo.lock");
+	let text = fs::read_to_string(&path).map_err(|error| format!("could not read {}: {error}", path.display()))?;
+	let lock: toml::Table = text
+		.parse()
+		.map_err(|error| format!("{} is not TOML: {error}", path.display()))?;
+	let instances = lock
+		.get("instance")
+		.and_then(toml::Value::as_array)
+		.map(Vec::as_slice)
+		.unwrap_or_default();
+	Ok(
+		instances
+			.iter()
+			.rev()
+			.find(|instance| instance.get("piece").and_then(toml::Value::as_str) == Some(piece))
+			.and_then(|instance| instance.get("inputs")?.get(input)?.as_str())
+			.map(str::to_owned),
+	)
 }
 
 /// Fails when the `cuilo add` that printed `result` created a file outside the folders `stack` builds.
@@ -762,11 +788,11 @@ fn in_sources(stack: &Stack, result: &Value) -> Result<(), String> {
 	}
 }
 
-/// The inputs `cuilo add` gets: `tests=true`, the values the fixture declares, like its Go module, and each other
-/// required input's example.
-fn inputs(piece: &Piece, stack: &Stack, dir: &Path) -> Result<BTreeMap<String, String>, String> {
+/// The inputs of `variant` that `cuilo add` gets: `tests=true`, the values the fixture declares, like its Go module,
+/// and each other required input's example. Inputs with a default derived from another input take it.
+fn inputs(piece: &Piece, variant: &str, stack: &Stack, dir: &Path) -> Result<BTreeMap<String, String>, String> {
 	let mut values = BTreeMap::new();
-	for (name, input) in &piece.inputs {
+	for (name, input) in piece.inputs.iter().filter(|(_, input)| applies(input, variant)) {
 		if name == "tests" {
 			values.insert(name.clone(), "true".to_owned());
 		} else if let Some(value) = declared::value(name, stack, dir)? {
@@ -779,6 +805,13 @@ fn inputs(piece: &Piece, stack: &Stack, dir: &Path) -> Result<BTreeMap<String, S
 		}
 	}
 	Ok(values)
+}
+
+/// Whether the input `cuilo pack show` describes as `input` applies to `variant`: it lists no variants, or this one.
+pub(crate) fn applies(input: &Value, variant: &str) -> bool {
+	input["variants"]
+		.as_array()
+		.is_none_or(|variants| variants.iter().any(|listed| listed == variant))
 }
 
 /// A copy of a fixture that commands run in, printing each before it runs.

@@ -63,6 +63,7 @@ fn plan_page(engine: &Engine, pack: &Pack) -> Result<cuilo_core::plan::Plan<cuil
 	let inputs = Values::from([("name".to_owned(), Value::String("Home".to_owned()))]);
 	engine.plan(&PieceRequest {
 		pack,
+		required: &[],
 		piece: "page",
 		inputs: &inputs,
 		variant: None,
@@ -142,6 +143,7 @@ fn verify_should_refuse_a_plan_that_writes_into_linked_dependencies() -> TestRes
 	let engine = open(dir.path(), true)?;
 	let plan = engine.plan(&PieceRequest {
 		pack: &pack,
+		required: &[],
 		piece: "plant",
 		inputs: &Values::default(),
 		variant: None,
@@ -200,13 +202,23 @@ fn installs_should_use_the_project_manager_and_skip_declared_packages() -> TestR
 	let dir = project(None)?;
 	let engine = open(dir.path(), false)?;
 	let plan = plan_page(&engine, &pack("export const page = 'fine'\n")?)?;
+	let planned: Vec<&str> = plan
+		.dependencies()
+		.iter()
+		.map(|dependency| dependency.name.as_str())
+		.collect();
+	let mut vitest = plan.dependencies()[0].clone();
+	vitest.name = "vitest".to_owned();
 
 	let installs = engine.installs(plan.dependencies())?;
+	let declared_since = engine.installs(&[vitest])?;
 
+	assert_eq!(planned, ["zod"]);
 	assert_eq!(
 		installs.commands.iter().map(ToString::to_string).collect::<Vec<_>>(),
 		["bun add zod@^4.1"]
 	);
-	assert_eq!(installs.present, ["vitest"]);
+	assert_eq!(declared_since.commands, []);
+	assert_eq!(declared_since.present, ["vitest"]);
 	Ok(())
 }

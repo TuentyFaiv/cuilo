@@ -1,0 +1,57 @@
+{
+	"name": "@cuilo/sdk",
+	"version": "0.1.0",
+	"description": "Read cuilo's community pack directory, parse and resolve pack sources, and validate cuilo's files against their JSON Schemas, in Node, Bun and the browser.",
+	"keywords": [
+		"cuilo",
+		"packs",
+		"json-schema",
+		"scaffolding",
+		"sdk"
+	],
+	"homepage": "https://cuilo.dev/reference/sdk/",
+	"bugs": {
+		"url": "https://github.com/TuentyFaiv/cuilo/issues"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/TuentyFaiv/cuilo.git",
+		"directory": "npm/sdk"
+	},
+	"license": "MIT",
+	"author": "Tonalli López <contact@tuentyfaiv.com>",
+	"sideEffects": false,
+	"type": "module",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js",
+			"default": "./dist/index.js"
+		}
+	},
+	"main": "./dist/index.js",
+	"types": "./dist/index.d.ts",
+	"files": [
+		"dist",
+		"LICENSE",
+		"README.md"
+	],
+	"scripts": {
+		"build": "rm -rf dist && bun build ./src/index.ts --outdir ./dist --target browser --format esm --minify --packages external && tsc -p tsconfig.build.json",
+		"prepublishOnly": "bun run build",
+		"test": "bun test",
+		"typecheck": "tsc -p tsconfig.json --noEmit"
+	},
+	"dependencies": {
+		"fetchzen": "^0.2.0"
+	},
+	"devDependencies": {
+		"typescript": "6.0.3"
+	},
+	"engines": {
+		"node": ">=20"
+	},
+	"publishConfig": {
+		"access": "public"
+	}
+}

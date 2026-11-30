@@ -36,11 +36,28 @@ pub struct Replacer {
 	rules: Vec<Rule>,
 }
 
+/// One text the replacer replaces, and with what.
 #[derive(Debug)]
-struct Rule {
-	input: String,
-	pattern: String,
-	replacement: String,
+pub(crate) struct Rule {
+	/// The input whose example it is.
+	pub input: String,
+	/// The example in one case form, as templates write it.
+	pub pattern: String,
+	/// The value in the same case form.
+	pub replacement: String,
+	/// Whether the example is replaced only as written: a one-word or number example, which has no case forms.
+	pub literal: bool,
+}
+
+/// A stretch of rendered text and the template text it comes from.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Segment<'a> {
+	/// The template text.
+	pub source: &'a str,
+	/// What it renders to.
+	pub rendered: &'a str,
+	/// The rule that replaced it; `None` for text kept as written.
+	pub rule: Option<&'a Rule>,
 }
 
 impl Replacer {
@@ -49,6 +66,7 @@ impl Replacer {
 	pub fn new(examples: &[Example<'_>]) -> Result<Self, ReplaceError> {
 		let mut rules: Vec<Rule> = Vec::new();
 		for example in examples {
+			let literal = is_literal(example);
 			for (pattern, replacement) in expand(example) {
 				if let Some(existing) = rules.iter().find(|rule| rule.pattern == pattern) {
 					if existing.input != example.input {
@@ -64,6 +82,7 @@ impl Replacer {
 					input: example.input.to_owned(),
 					pattern,
 					replacement,
+					literal,
 				});
 			}
 		}
@@ -82,19 +101,57 @@ impl Replacer {
 		if self.rules.is_empty() {
 			return text.to_owned();
 		}
-		let mut output = String::with_capacity(text.len());
-		let mut rest = text;
-		while let Some(c) = rest.chars().next() {
-			if let Some(rule) = self.rules.iter().find(|rule| rest.starts_with(&rule.pattern)) {
-				output.push_str(&rule.replacement);
-				rest = &rest[rule.pattern.len()..];
+		self.segments(text).iter().map(|segment| segment.rendered).collect()
+	}
+
+	/// `text` cut where [`Self::apply`] replaces examples: each stretch kept as written, and each example with its
+	/// replacement, in order.
+	#[must_use]
+	pub(crate) fn segments<'a>(&'a self, text: &'a str) -> Vec<Segment<'a>> {
+		let mut segments = Vec::new();
+		let mut kept = 0;
+		let mut at = 0;
+		while let Some(c) = text[at..].chars().next() {
+			if let Some(rule) = self.rules.iter().find(|rule| text[at..].starts_with(&rule.pattern)) {
+				if kept < at {
+					segments.push(Segment {
+						source: &text[kept..at],
+						rendered: &text[kept..at],
+						rule: None,
+					});
+				}
+				let end = at + rule.pattern.len();
+				segments.push(Segment {
+					source: &text[at..end],
+					rendered: &rule.replacement,
+					rule: Some(rule),
+				});
+				at = end;
+				kept = end;
 			} else {
-				output.push(c);
-				rest = &rest[c.len_utf8()..];
+				at += c.len_utf8();
 			}
 		}
-		output
+		if kept < text.len() {
+			segments.push(Segment {
+				source: &text[kept..],
+				rendered: &text[kept..],
+				rule: None,
+			});
+		}
+		segments
 	}
+
+	/// Every rule, longest pattern first.
+	#[must_use]
+	pub(crate) fn rules(&self) -> &[Rule] {
+		&self.rules
+	}
+}
+
+/// Whether `example` is replaced only as written.
+fn is_literal(example: &Example<'_>) -> bool {
+	!(matches!(example.value, Value::String(_)) && words(&example.text).len() >= 2)
 }
 
 fn expand(example: &Example<'_>) -> Vec<(String, String)> {

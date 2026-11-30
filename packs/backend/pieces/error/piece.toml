@@ -15,6 +15,13 @@ description = "Errores de la aplicación con formato problem details de RFC 9457
 [translations.es-mx.inputs]
 tests = "Agrega pruebas; se activa por defecto cuando el proyecto puede correrlas."
 
+[translations.es-mx.steps]
+register-hono = "Registra el manejador de errores en el archivo que crea tu app de Hono, con `app.onError(errorHandler)`."
+register-express = "Registra el manejador de errores después de todas tus rutas con `app.use(errorHandler)`."
+declare-module = "Declara el módulo con `mod error;` en `src/main.rs`."
+register-fastapi = "Registra los manejadores de errores en `app/main.py` con `register_error_handlers(app)`, importado de `app.errors`."
+register-echo = "Envía los errores con formato problem details con `e.HTTPErrorHandler = apperror.Handler`."
+
 [[variants]]
 name = "hono"
 when = { framework = "hono", language = "typescript" }
@@ -70,6 +77,7 @@ path = "apperror_test.go"
 when = "tests"
 
 [[steps]]
+id = "register-hono"
 text = "Register the error handler in the file that creates your Hono app, with `app.onError(errorHandler)`."
 variants = ["hono"]
 
@@ -85,10 +93,12 @@ anchor = "const app = new Hono()"
 insert = "app.onError(errorHandler);"
 
 [[steps]]
+id = "register-express"
 text = "Register the error handler after all your routes with `app.use(errorHandler)`."
 variants = ["express"]
 
 [[steps]]
+id = "declare-module"
 text = "Declare the module with `mod error;` in `src/main.rs`."
 variants = ["axum"]
 
@@ -100,6 +110,7 @@ position = "before"
 insert = "mod error;\n\n"
 
 [[steps]]
+id = "register-fastapi"
 text = "Register the error handlers in `app/main.py` with `register_error_handlers(app)`, imported from `app.errors`."
 variants = ["fastapi"]
 
@@ -117,6 +128,7 @@ anchor = "app = FastAPI()"
 insert = "register_error_handlers(app)"
 
 [[steps]]
+id = "register-echo"
 text = "Send errors as problem details with `e.HTTPErrorHandler = apperror.Handler`."
 variants = ["echo", "echo-v5"]
 
@@ -129,7 +141,7 @@ variants = ["hono", "express"]
 [[dependencies]]
 ecosystem = "npm"
 name = "vitest"
-version = "^4.0"
+version = "^5.1"
 dev = true
 variants = ["hono", "express"]
 when = "tests"

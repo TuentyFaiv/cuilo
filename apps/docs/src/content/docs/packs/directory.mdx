@@ -1,0 +1,121 @@
+---
+title: List a pack in the directory
+description: How the community directory lists packs hosted anywhere, what Reviewed and Signed mean, how a listing is verified and merged, and how cuilo loads a listed pack.
+---
+
+import { Steps } from "@astrojs/starlight/components";
+
+The [pack directory](/directory/) shows the official packs and the community's. A community pack stays wherever its author hosts it, usually the GitHub Releases that [`cuilo pack publish`](/packs/publish/) creates: the directory holds only a small listing file per pack, in the repository [`TuentyFaiv/cuilo-directory`](https://github.com/TuentyFaiv/cuilo-directory), and an index its CI builds from them.
+
+## Tiers
+
+| Tier                     | What it means                                                                                                                                                                                                                                    |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Built in**             | Ships inside cuilo. No signature needed.                                                                                                                                                                                                         |
+| **Reviewed**             | The directory's maintainer reviewed the listing, its publisher and the pack, with the key it has now, and named it in `reviewed.toml`. Every version must still be signed by that key and pass the automatic checks.                         |
+| **Signed, not reviewed** | Every version is signed by the key its listing pins, and the listing passed every automatic check, so the directory's CI merged it on its own. No person looked at the code.                                                                    |
+
+Reviewed is not an audit of every version: later versions signed by the same key keep the tier, as a pack you trust keeps its key in [`cuilo.lock`](/packs/signing/#what-the-lockfile-records). A new key drops a pack to Signed until the maintainer reviews it again.
+
+## Find and add a pack
+
+```sh
+cuilo pack search svelte card
+```
+
+```text
+acme/acme-ui 1.2.0  Reviewed
+  Cards and forms for Svelte and React.
+  pieces: card, form · stacks: react, svelte · MIT
+  cuilo pack add acme/acme-ui
+```
+
+Without words, `pack search` lists every pack; `--tier reviewed` shows only Reviewed ones, and `--json` prints them as JSON. A listed pack's source is `<namespace>/<name>`, which `cuilo pack add`, `cuilo add --from` and `cuilo update --from` take:
+
+```sh
+cuilo add acme-ui/card UserCard --from acme/acme-ui
+cuilo pack add acme/acme-ui@1.1.0
+```
+
+cuilo reads the directory's index, picks the newest version that is not a pre-release, or the one after `@`, and loads that version's tarball with the [same checks as any source](/packs/sources/). The tarball must have the digest the directory recorded and be signed by the key the listing pins; that key is trusted for that pack alone, even if your [user config](/packs/signing/#trust-keys) does not list it.
+
+Which tiers load:
+
+- **Reviewed** packs always load.
+- **Signed** packs need `--tier signed`. In a terminal, without `--tier`, cuilo names the tier and asks `Load it?` first. Without a terminal, with `--no-input` or `--json`, it refuses them, so scripts and agents get Reviewed packs unless they ask.
+- **MCP**: `add_pack` loads Reviewed packs only, unless the agent passes `tier: "signed"`; see [MCP](/agents/mcp/#tools).
+- A [team policy](/guides/team-policies/#reviewed-packs-only) with `packs.reviewed_only` keeps every command at Reviewed, whatever `--tier` says.
+
+`cuilo.lock` records the tarball and the listed key. Later commands verify that pack with the key while the directory lists the pack with it, so a pack the directory removes, or lists with another key, stops loading:
+
+```text
+error: pack `acme-ui` was signed by the key RWSgYIJs…, but this version is not signed by a trusted key
+```
+
+cuilo keeps the index it downloads in its cache for an hour, and uses a copy up to a week old when the directory cannot be reached. Each index URL has its own copy, so an index read from `CUILO_DIRECTORY_URL` never stands in for the community directory's.
+
+## List your pack
+
+<Steps>
+
+1. Sign your releases. The directory takes only signed packs: build with `cuilo pack build --sign <key>` and publish with `cuilo pack publish`, which refuses unsigned builds.
+
+2. Publish with `--list`:
+
+   ```sh
+   cuilo pack publish --list
+   ```
+
+   After creating the release, cuilo opens a pull request on the directory from your fork of it, with `gh`. It shows the listing file and the branch before it asks `Publish this release and open the listing pull request?`. A new listing names you as its maintainer, the pack's `description` and `license`, your key and your repository; an existing listing keeps its fields and gets the new tarball when it lists tarballs. A listing of your repository needs no pull request for later versions: the directory finds new tags itself, once a day.
+
+3. Wait for the check. A pull request that passes every automatic check merges on its own and makes the pack Signed. One that needs the maintainer's review, such as a new key, waits for them.
+
+</Steps>
+
+You can also write the listing by hand in a fork of the directory, at `listings/<namespace>/<name>.toml`. Its fields are in the [directory listing reference](/reference/directory-listing/):
+
+```toml
+#:schema https://cuilo.dev/schemas/latest/listing.schema.json
+schema_version = 1
+namespace = "acme"
+name = "acme-ui"
+description = "Cards and forms for Svelte and React."
+homepage = "https://github.com/acme/packs"
+license = "MIT"
+maintainers = ["acme-dev"]
+signer = "RWR+JpQWOsDdh5jvVZ1TNX7cY4B1DD82g6Nzhk1Jlfw8/hXu6g40gZce"
+
+[source]
+github = "acme/packs"
+# folder = "packs/ui"   # where the pack is in the repository, which sets its tags
+```
+
+- `namespace` is the GitHub user or organization that publishes the pack, in lowercase, and `name` is the pack's name in `pack.toml`. No two listings may use the same pack name, and none may use `ui` or `backend`.
+- `source.github` reads every version tag of the repository, named as `cuilo pack publish` names them (`v1.2.0`, or `ui/v1.2.0` for `packs/ui`), and loads the tarball and `.minisig` of that tag's release. Instead, `source.tarballs` lists `https://` tarballs, one per version, each with its signature at the same URL plus `.minisig`.
+- Derived data, such as the pieces, stacks and versions, comes from the packs themselves and never from the listing.
+- Text is plain: at most 300 characters, no control or invisible characters, and no `<` before a letter, `/`, `!` or `?`, so no listing can carry markup into cuilo.dev or a terminal. The same holds for the descriptions in your `pack.toml` and `piece.toml`.
+
+## How a listing is verified
+
+The directory's CI runs a pinned cuilo release, `cuilo directory check`, on every pull request. For each listing the pull request adds or changes, it:
+
+- reads the listing and refuses one that is invalid, misplaced or has text that is not plain;
+- fetches every version and verifies its signature by the listed key, and by no other;
+- loads each version as a pack, with its name and license matching the listing, and checks the newest as `cuilo pack build` does: every piece renders in every variant with example inputs, inside its `permissions.write`;
+- refuses a pack name another listing or an official pack has.
+
+Then it decides who must look at it:
+
+| The pull request                                                                                                     | Result                                |
+| --------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| Adds a listing, opened by one of its `maintainers`, who is the GitHub owner of the source or a public member of it, and the namespace is that owner | Merges on its own                     |
+| Changes a listing, opened by one of the maintainers the directory already lists, with the same `signer`              | Merges on its own                     |
+| Removes a listing, opened by one of its maintainers                                                                   | Merges on its own                     |
+| Changes `signer`, comes from anyone else or from a branch in a repository its author does not own, has a source off GitHub, or changes a file outside `listings/` | Waits for the maintainer's review     |
+| Has an invalid listing, a version that does not verify, or a name that is taken                                     | Fails, and does not merge             |
+
+A pull request merges on its own only from a branch in its author's own fork, or in the directory itself, since whoever can push to the branch could change it after the check. It also merges only while `main` is still at the commit the check read: when `main` moves during the check, nothing merges, and the pull request waits for its next check, which runs when you push to it again, or for the maintainer.
+
+After a merge, the directory's CI builds `index.json` with `cuilo directory index`, publishes it on the repository's `index` branch and rebuilds cuilo.dev, which shows the index at that commit. The repository's README and SECURITY explain the workflows and their threat model.
+
+To see what CI will say, run the check in a checkout of your fork: `cuilo directory check listings/acme/acme-ui.toml`. `cuilo directory` is hidden from `cuilo --help`, as it is meant for the directory's CI.

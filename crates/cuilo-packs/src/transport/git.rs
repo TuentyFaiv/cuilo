@@ -16,10 +16,14 @@ pub const GIT_TIMEOUT: Duration = Duration::from_secs(120);
 /// SSH options when the user has not chosen an SSH command: never prompt, give up on dead hosts.
 const SSH_COMMAND: &str = "ssh -o BatchMode=yes -o ConnectTimeout=30";
 
-/// Fetches one commit of a repository as a tar archive; a trait so tests can serve repositories.
+/// Fetches one commit of a repository as a tar archive, or lists its tags; a trait so tests can serve
+/// repositories.
 pub trait Git: Send + Sync + fmt::Debug {
 	/// The files of `url` at `reference`, as a tar archive with a single top folder.
 	fn archive(&self, url: &str, reference: &str) -> Result<Vec<u8>, FetchError>;
+
+	/// The names of the tags of `url`, e.g. `v1.2.0`.
+	fn tags(&self, url: &str) -> Result<Vec<String>, FetchError>;
 }
 
 /// Refuses every `git:` source, for offline use and builds without the `remote` feature.
@@ -28,18 +32,28 @@ pub struct NoGit;
 
 impl Git for NoGit {
 	fn archive(&self, url: &str, _reference: &str) -> Result<Vec<u8>, FetchError> {
-		Err(FetchError {
-			url: url.to_owned(),
-			reason: if cfg!(feature = "remote") {
-				"network sources are turned off".to_owned()
-			} else {
-				"this build of cuilo cannot fetch git sources".to_owned()
-			},
-		})
+		Err(refused(url))
+	}
+
+	fn tags(&self, url: &str) -> Result<Vec<String>, FetchError> {
+		Err(refused(url))
 	}
 }
 
-/// Runs the `git` on `PATH` over SSH only, never prompting, and stops commands that take too long.
+/// Why [`NoGit`] fetches nothing from `url`.
+fn refused(url: &str) -> FetchError {
+	FetchError {
+		url: url.to_owned(),
+		reason: if cfg!(feature = "remote") {
+			"network sources are turned off".to_owned()
+		} else {
+			"this build of cuilo cannot fetch git sources".to_owned()
+		},
+	}
+}
+
+/// Runs the `git` on `PATH` over SSH only, never prompting, and stops commands that take too long. Archives keep
+/// the line endings a GitHub archive of the same commit has, whatever the user's `core.autocrlf` and `core.eol`.
 #[derive(Debug)]
 pub struct SystemGit {
 	timeout: Duration,
@@ -83,6 +97,7 @@ impl SystemGit {
 			.env("SSH_ASKPASS_REQUIRE", "never")
 			.args(["-c", "protocol.allow=never"])
 			.args(["-c", "protocol.ssh.allow=always"])
+			.args(["-c", "core.autocrlf=false", "-c", "core.eol=lf"])
 			.stdin(Stdio::null());
 		if let Some(ssh) = ssh {
 			command.env("GIT_SSH_COMMAND", ssh);
@@ -109,8 +124,34 @@ impl SystemGit {
 	}
 }
 
-impl Git for SystemGit {
-	fn archive(&self, url: &str, reference: &str) -> Result<Vec<u8>, FetchError> {
+impl SystemGit {
+	/// Runs git with `args` in `dir` for `url`, returning what it wrote.
+	fn run(&self, dir: &Path, url: &str, args: &[&str], ssh: Option<&str>) -> Result<Vec<u8>, FetchError> {
+		let error = |reason: String| FetchError {
+			url: url.to_owned(),
+			reason,
+		};
+		let child = self
+			.command(dir, ssh)
+			.args(args)
+			.stdout(Stdio::piped())
+			.stderr(Stdio::piped())
+			.spawn()
+			.map_err(|source| error(format!("cannot run git: {source}")))?;
+		let finished = wait(child, self.timeout).map_err(|reason| error(format!("git {}: {reason}", args[0])))?;
+		if finished.status.success() {
+			Ok(finished.stdout)
+		} else {
+			Err(error(format!(
+				"git {} failed: {}",
+				args[0],
+				String::from_utf8_lossy(&finished.stderr).trim()
+			)))
+		}
+	}
+
+	/// A new work folder, refusing `url` and `reference` when they could pass for options.
+	fn work_folder(url: &str, reference: &str) -> Result<TempDir, FetchError> {
 		let error = |reason: String| FetchError {
 			url: url.to_owned(),
 			reason,
@@ -118,30 +159,40 @@ impl Git for SystemGit {
 		if url.starts_with('-') || reference.starts_with('-') {
 			return Err(error("must not start with `-`".to_owned()));
 		}
-		let dir = TempDir::new().map_err(|source| error(format!("cannot create a work folder: {source}")))?;
-		let run = |args: &[&str], ssh: Option<&str>| -> Result<Vec<u8>, FetchError> {
-			let child = self
-				.command(&dir.0, ssh)
-				.args(args)
-				.stdout(Stdio::piped())
-				.stderr(Stdio::piped())
-				.spawn()
-				.map_err(|source| error(format!("cannot run git: {source}")))?;
-			let finished = wait(child, self.timeout).map_err(|reason| error(format!("git {}: {reason}", args[0])))?;
-			if finished.status.success() {
-				Ok(finished.stdout)
-			} else {
-				Err(error(format!(
-					"git {} failed: {}",
-					args[0],
-					String::from_utf8_lossy(&finished.stderr).trim()
-				)))
-			}
-		};
-		run(&["init", "--quiet"], None)?;
+		TempDir::new().map_err(|source| error(format!("cannot create a work folder: {source}")))
+	}
+}
+
+impl Git for SystemGit {
+	fn archive(&self, url: &str, reference: &str) -> Result<Vec<u8>, FetchError> {
+		let dir = Self::work_folder(url, reference)?;
+		self.run(&dir.0, url, &["init", "--quiet"], None)?;
 		let ssh = self.ssh_command(&dir.0);
-		run(&["fetch", "--quiet", "--depth", "1", "--no-tags", url, reference], ssh)?;
-		run(&["archive", "--format=tar", "--prefix=root/", "FETCH_HEAD"], None)
+		self.run(
+			&dir.0,
+			url,
+			&["fetch", "--quiet", "--depth", "1", "--no-tags", url, reference],
+			ssh,
+		)?;
+		self.run(
+			&dir.0,
+			url,
+			&["archive", "--format=tar", "--prefix=root/", "FETCH_HEAD"],
+			None,
+		)
+	}
+
+	fn tags(&self, url: &str) -> Result<Vec<String>, FetchError> {
+		let dir = Self::work_folder(url, "")?;
+		let ssh = self.ssh_command(&dir.0);
+		let listed = self.run(&dir.0, url, &["ls-remote", "--tags", "--refs", url], ssh)?;
+		Ok(
+			String::from_utf8_lossy(&listed)
+				.lines()
+				.filter_map(|line| line.split_once('\t')?.1.strip_prefix("refs/tags/"))
+				.map(str::to_owned)
+				.collect(),
+		)
 	}
 }
 
@@ -274,6 +325,71 @@ pub(crate) mod tests {
 
 		let files = unpack_tar(&tar, true).unwrap();
 		assert_eq!(files.keys().collect::<Vec<_>>(), ["pack.toml", "pieces/a.txt"]);
+	}
+
+	#[test]
+	fn archive_should_keep_the_line_endings_of_the_repository() {
+		let repo = repository(&[(".gitattributes", "* text\n"), ("pieces/a.txt", "one\ntwo\n")]);
+
+		let tar = SystemGit::allowing_local()
+			.archive(&repo.path().display().to_string(), "v1.0.0")
+			.unwrap();
+
+		let files = unpack_tar(&tar, true).unwrap();
+		assert_eq!(files["pieces/a.txt"], b"one\ntwo\n");
+	}
+
+	/// A local repository with one commit per `(tag, files)`, each tagged.
+	pub(crate) fn tagged_repository(versions: &[(&str, &[(&str, &str)])]) -> tempfile::TempDir {
+		let dir = tempfile::tempdir().unwrap();
+		let git = |args: &[&str]| {
+			let status = Command::new("git")
+				.current_dir(dir.path())
+				.args([
+					"-c",
+					"user.name=t",
+					"-c",
+					"user.email=t@t",
+					"-c",
+					"commit.gpgsign=false",
+				])
+				.args(["-c", "tag.gpgsign=false", "-c", "init.defaultBranch=main"])
+				.args(args)
+				.stdout(Stdio::null())
+				.stderr(Stdio::null())
+				.status()
+				.unwrap();
+			assert!(status.success(), "git {args:?}");
+		};
+		git(&["init", "--quiet"]);
+		for (tag, files) in versions {
+			for (path, text) in *files {
+				let file = dir.path().join(path);
+				std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+				std::fs::write(file, text).unwrap();
+			}
+			git(&["add", "."]);
+			git(&["commit", "--quiet", "--allow-empty", "-m", tag]);
+			git(&["tag", tag]);
+		}
+		dir
+	}
+
+	#[test]
+	fn tags_should_list_every_tag_of_a_repository() {
+		let repo = tagged_repository(&[
+			("v1.0.0", &[("pack.toml", "1")]),
+			("base/v1.3.0", &[("pack.toml", "2")]),
+		]);
+
+		let mut tags = SystemGit::allowing_local()
+			.tags(&repo.path().display().to_string())
+			.unwrap();
+		tags.sort();
+
+		assert_eq!(tags, ["base/v1.3.0", "v1.0.0"]);
+		assert!(NoGit.tags("git@example.com:a/b.git").is_err());
+		assert!(SystemGit::default().tags("--upload-pack=touch x").is_err());
 	}
 
 	#[test]

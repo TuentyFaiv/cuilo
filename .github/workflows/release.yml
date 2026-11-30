@@ -174,10 +174,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.check.outputs.version }}
           PRERELEASE: ${{ needs.check.outputs.prerelease }}
         run: |
-          flags=""
-          if [ "$PRERELEASE" = "true" ]; then flags="--prerelease"; fi
+          # GitHub marks the newest-created release as latest, and cuilo checks the `latest` channel against it, so a
+          # backport below the highest stable release tag (on stdin) must not take it.
+          not_latest() {
+            highest="$({ sed -n 's/^v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p'; echo "$1"; } | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)"
+            if [ "$highest" != "$1" ]; then echo "--latest=false"; fi
+          }
+          if [ "$PRERELEASE" = "true" ]; then
+            flags="--prerelease"
+          else
+            stable="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select((.draft or .prerelease) | not) | .tag_name')"
+            flags="$(printf '%s\n' "$stable" | not_latest "$VERSION")"
+          fi
           # shellcheck disable=SC2086
           gh release create "$TAG" dist/* --verify-tag --title "cuilo $TAG" --notes-file "$RUNNER_TEMP/notes/release-notes.md" $flags
 
@@ -265,6 +276,14 @@ jobs:
           curl --proto '=https' --tlsv1.2 -fsS "$url/install.sh.minisig" -o "$RUNNER_TEMP/install.sh.minisig"
           minisign -V -P "$(cat crates/cuilo/release-key.pub)" -m "$RUNNER_TEMP/install.sh"
           CUILO_REQUIRE_SIGNATURE=1 CUILO_INSTALL="$RUNNER_TEMP/try" sh "$RUNNER_TEMP/install.sh" "$VERSION"
+
+  revocations:
+    name: Sign the revocation list again
+    needs: release
+    permissions:
+      contents: read
+    # The same check, key and upload as a change to the list; dating it today, so cuilo can tell it is not frozen.
+    uses: ./.github/workflows/revocations.yml # zizmor: ignore[self-repository] actionlint can't parse `$/` yet
 
   npm:
     name: npm
