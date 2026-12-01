@@ -284,6 +284,12 @@ jobs:
       contents: read
     # The same check, key and upload as a change to the list; dating it today, so cuilo can tell it is not frozen.
     uses: ./.github/workflows/revocations.yml # zizmor: ignore[self-repository] actionlint can't parse `$/` yet
+    # A reusable workflow gets the `release` environment's secrets only when they are passed; otherwise they are empty.
+    secrets:
+      MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
 
   npm:
     name: npm
