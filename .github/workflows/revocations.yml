@@ -14,6 +14,15 @@ on:
     paths: ["crates/cuilo-packs/revoked-keys.txt"]
   workflow_dispatch:
   workflow_call:
+    secrets:
+      MINISIGN_SECRET_KEY:
+        required: true
+      R2_ACCESS_KEY_ID:
+        required: true
+      R2_SECRET_ACCESS_KEY:
+        required: true
+      R2_ACCOUNT_ID:
+        required: true
 
 permissions: {}
 
@@ -70,8 +79,14 @@ jobs:
         run: |
           endpoint="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
           published="$RUNNER_TEMP/published.txt"
-          # An empty file stands for none, before the first upload.
-          if ! aws s3api --endpoint-url "$endpoint" get-object --bucket "$R2_BUCKET" --key revoked-keys.txt "$published" > /dev/null 2>&1; then
+          failure="$RUNNER_TEMP/read-error.txt"
+          # An empty file stands for none, before the first upload; any other error stops the job, so the list is never
+          # checked against nothing.
+          if ! aws s3api --endpoint-url "$endpoint" get-object --bucket "$R2_BUCKET" --key revoked-keys.txt "$published" > /dev/null 2> "$failure"; then
+            if ! grep -q NoSuchKey "$failure"; then
+              cat "$failure" >&2
+              exit 1
+            fi
             : > "$published"
           fi
       - name: Choose the list and its trusted comment

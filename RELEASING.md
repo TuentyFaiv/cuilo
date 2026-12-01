@@ -215,10 +215,11 @@ can refuse it right away with `signing.revoked` in their user config.
 The list is signed again on every release: the release workflow's **revocations** job calls the same workflow, with
 the same check, key and upload. A release signs whichever of its own list and the published one the other does not
 go back from, so a release from an older commit, such as a backport, signs the published list again rather than
-failing or going back; two lists that each leave out a key of the other stop it. The serial stays the same: under one
-serial, the later day is newer, and cuilo replaces its copy only with a list signed on the same day or later. cuilo
-warns when the newest list it has was signed more than 90 days ago, so if 60 days pass without a release, run
-`gh workflow run revocations.yml --ref main` to sign it again.
+failing or going back; two lists that each leave out a key of the other stop it. When the published list can't be
+read for any reason other than there being none yet, the job stops instead of checking against nothing. The serial
+stays the same: under one serial, the later day is newer, and cuilo replaces its copy only with a list signed on the
+same day or later. cuilo warns when the newest list it has was signed more than 90 days ago, so if 60 days pass
+without a release, run `gh workflow run revocations.yml --ref main` to sign it again.
 
 Check what users get:
 
