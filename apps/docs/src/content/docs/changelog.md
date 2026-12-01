@@ -4,7 +4,7 @@ title: Changelog
 description: What is new in each cuilo version, starting with 2.0.0-alpha.0, the rewrite that replaces tfverse.
 ---
 
-## 2.0.0-alpha.2 (2026-11-29)
+## 2.0.0-alpha.2 (2026-11-30)
 
 - `--install` runs package managers only in a project you trust, since they can run the project's own code. In a terminal, cuilo asks once; with `--no-input` or `--json`, it changes nothing until you run `cuilo trust`. See [Choose without a prompt](/guides/dependencies/#choose-without-a-prompt).
 - The community pack directory: `cuilo pack search` reads its index, and `cuilo pack add acme/acme-ui`, `cuilo add --from` and `cuilo update --from` load a listed pack's verified tarball, pinned to its digest and to the key its listing names. Packs no one reviewed need `--tier signed`, or your answer in a terminal; scripts and the MCP tool `add_pack` get Reviewed packs unless they ask. See [List a pack in the directory](/packs/directory/).

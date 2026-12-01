@@ -4,7 +4,7 @@ title: Registro de cambios
 description: Qué hay de nuevo en cada versión de cuilo, empezando por 2.0.0-alpha.0, la reescritura que reemplaza a tfverse.
 ---
 
-## 2.0.0-alpha.2 (2026-11-29)
+## 2.0.0-alpha.2 (2026-11-30)
 
 - `--install` solo ejecuta gestores de paquetes en un proyecto en el que confías, porque pueden ejecutar código del propio proyecto. En una terminal, cuilo pregunta una vez; con `--no-input` o `--json`, no cambia nada hasta que ejecutes `cuilo trust`. Consulta [Elige sin que cuilo pregunte](/es-mx/guides/dependencies/#elige-sin-que-cuilo-pregunte).
 - El directorio de packs de la comunidad: `cuilo pack search` lee su índice, y `cuilo pack add acme/acme-ui`, `cuilo add --from` y `cuilo update --from` cargan el tarball verificado de un pack listado, fijado a su hash y a la llave que nombra su listado. Los packs que nadie revisó necesitan `--tier signed`, o tu respuesta en una terminal; los scripts y la herramienta MCP `add_pack` reciben packs revisados salvo que pidan otra cosa. Consulta [Lista un pack en el directorio](/es-mx/packs/directory/).
