@@ -43,14 +43,6 @@ export interface ListingSource {
 	tarballs?: string[];
 }
 
-/** The key that signs a pack. */
-export interface Signer {
-	/** The minisign public key, `RW…`. */
-	key: string;
-	/** Its key id, 16 uppercase hex digits. */
-	id: string;
-}
-
 /** What a pack may do in a project. */
 export interface IndexedPermissions {
 	/** Globs of the paths it may write. */
@@ -135,8 +127,8 @@ export interface IndexedPack {
 	/** GitHub logins of its maintainers. */
 	maintainers: string[];
 	source: ListingSource;
-	/** The key that signed every version. */
-	signer: Signer;
+	/** The id of the key that signed every version, 64 hex digits. */
+	signer: string;
 	kinds: PackKind[];
 	/** The frameworks, or else languages, the newest version's variants are for. */
 	stacks: string[];
@@ -168,7 +160,7 @@ export interface Listing {
 	homepage?: string | null;
 	license: string;
 	maintainers: string[];
-	/** The minisign public key that signs every version. */
+	/** The id of the key that signs every version, 64 hex digits. */
 	signer: string;
 	source: ListingSource;
 }

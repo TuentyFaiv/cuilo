@@ -27,7 +27,7 @@ pub(crate) struct CachedRelease {
 	pub(crate) file: String,
 	/// The tarball.
 	pub(crate) tarball: Vec<u8>,
-	/// The signature that was served beside it, for a tarball without its own `pack.minisig`.
+	/// The signature that was served beside it, for a tarball without its own `pack.sig`.
 	pub(crate) signature: Option<Vec<u8>>,
 }
 

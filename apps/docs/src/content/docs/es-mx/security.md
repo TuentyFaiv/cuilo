@@ -107,23 +107,23 @@ ast-grep, que corre las migraciones `ast_grep` de un pack, los parcheadores exte
 
 ## Firmas y firmantes fijados
 
-Un pack se puede firmar con [minisign](https://jedisct1.github.io/minisign/). La firma cubre el mensaje de una línea `cuilo pack <name> <version> <digest>` y vive en `pack.minisig`, en la raíz del pack, o, para un tarball, en el [archivo `.minisig` que está junto a él](/es-mx/packs/signing/#firmas-junto-a-un-tarball). Tú eliges en qué llaves confiar, en la tabla `[signing]` de tu configuración de usuario:
+Un pack se puede firmar con ML-DSA-87 (NIST FIPS 204), un algoritmo de firma poscuántico, que cuilo usa para firmar y revisar con aws-lc-rs. La firma cubre el comentario de una línea `cuilo pack <name> <version> <digest>` y vive en `pack.sig`, en la raíz del pack, o, para un tarball, en el [archivo `.sig` que está junto a él](/es-mx/packs/signing/#firmas-junto-a-un-tarball). Lleva la llave pública que la hizo, y cuilo confía en las llaves por su id de llave, el SHA-256 de esa llave pública. Tú eliges en qué llaves confiar, en la tabla `[signing]` de tu configuración de usuario:
 
 ```toml
 [signing]
-require = true                 # refuse unsigned packs and packs signed by keys you have not trusted
-keys = { acme = "RWQ…" }       # minisign public keys
-revoked = ["1C3B7AE36BE79191"] # key ids refused even when the signature is valid
+require = true  # refuse unsigned packs and packs signed by keys you have not trusted
+keys = { acme = "9e8ac644550e5835eb4e92c32ac31829b84c7181ceac788485c76b001b4fa364" }  # key ids
+revoked = ["0a9854e7098d4399d04e78a939b38ba1bc445457935a72fe57e054ad0cac1c7b"]  # key ids refused even when the signature is valid
 ```
 
-- Esto siempre se rechaza: un `pack.minisig` que no es una firma de minisign, una firma hecha con una llave revocada y una firma hecha con una llave de confianza que no coincide con los archivos del pack. Las llaves revocadas vienen de tu lista `revoked`, de una lista integrada en cuilo y de la [lista que publica el proyecto cuilo](/es-mx/packs/signing/#revoca-una-llave) en `https://dl.cuilo.dev/revoked-keys.txt`, que cuilo descarga como mucho una vez al día cuando un comando carga un pack firmado que no es oficial.
-- Una lista publicada solo cuenta si la firma la llave de las versiones de cuilo, con el comentario firmado `cuilo revoked-keys <serial> <AAAA-MM-DD>`, el día en que se firmó. cuilo rechaza una lista anterior a su copia o a la lista integrada en cuilo, por número de serie y luego por ese día; que revoca otras llaves con el mismo número de serie; o que deja fuera una llave que revoca cualquiera de las dos. Así, repetir una lista firmada anterior no puede deshacer una revocación, ni siquiera con la caché vacía. Una descarga que no se verifica nunca reemplaza la copia, y cuilo lo advierte. Sin conexión, siguen valiendo la copia y la lista integrada, y cuilo advierte cuando la copia tiene más de una semana.
+- Esto siempre se rechaza: un `pack.sig` que no es una firma de cuilo, una firma hecha con una llave revocada y una firma hecha con una llave de confianza que no coincide con los archivos del pack. Las llaves revocadas vienen de tu lista `revoked`, de una lista integrada en cuilo y de la [lista que publica el proyecto cuilo](/es-mx/packs/signing/#revoca-una-llave) en `https://dl.cuilo.dev/revoked-keys.txt`, que cuilo descarga como mucho una vez al día cuando un comando carga un pack firmado que no es oficial.
+- Una lista publicada solo cuenta si la firma la llave de las versiones de cuilo, en `revoked-keys.txt.sig`, con el comentario firmado `cuilo revoked-keys <serial> <AAAA-MM-DD>`, el día en que se firmó. cuilo rechaza una lista anterior a su copia o a la lista integrada en cuilo, por número de serie y luego por ese día; que revoca otras llaves con el mismo número de serie; o que deja fuera una llave que revoca cualquiera de las dos. Así, repetir una lista firmada anterior no puede deshacer una revocación, ni siquiera con la caché vacía. Una descarga que no se verifica nunca reemplaza la copia, y cuilo lo advierte. Sin conexión, siguen valiendo la copia y la lista integrada, y cuilo advierte cuando la copia tiene más de una semana.
 - Cada versión vuelve a firmar la lista, así que cuilo advierte cuando la lista más reciente que tiene se firmó hace más de 90 días: se nota un host que sigue sirviendo una copia vieja. Un archivo de caché que dice que cuilo revisó la lista después de la hora actual cuenta como viejo, y dos comandos de cuilo que la actualizan a la vez nunca devuelven una lista anterior.
 - `CUILO_REVOCATIONS_URL` y `CUILO_REVOCATIONS_KEY` agregan otra lista, guardada aparte de la oficial, que cuilo sigue descargando; solo puede agregar llaves revocadas, nunca quitar las de la oficial. cuilo las lee del entorno en el que se inicia, nunca de los archivos del proyecto que lee, así que las define quien inicia cuilo, incluida una [configuración MCP](#variables-de-entorno). En `cuilo mcp` y `cuilo rpc`, las advertencias llegan con la respuesta como `notes`, para que el agente te las cuente.
 - Un pack sin firma, o firmado con una llave en la que no has confiado, solo se carga cuando `require` está desactivado. En ese caso cuenta como sin firma.
 - Un pack de un [espacio de nombres escrito con `@*`](/es-mx/packs/sources/#espacio-de-nombres), como `"@acme": "gh:acme/packs@*"`, debe estar firmado con una llave de confianza aunque `require` esté desactivado. cuilo elige ahí el tag de versión más reciente, así que sin firma cualquiera que pueda subir un tag a ese repositorio podría elegir el código que recibes. El pack de ahí también debe tener el nombre que pides: `@acme/cards` solo acepta un pack llamado `cards`, así que un tag no puede darte otro pack, firmado con una llave en la que confías para ese otro. Esto cubre `cuilo pack add`, `cuilo update` y los packs que otro pack requiere por ese espacio de nombres. Un espacio de nombres fijado a un tag, como `gh:acme/packs@v1.2.0`, sigue aceptando packs sin firma.
-- Dos llaves de confianza con el mismo id son un error de configuración.
-- El lockfile registra la llave pública completa que verificó cada pack, no solo su id. Se rechaza una versión posterior firmada con otra llave, o sin firma.
+- Un id de llave es el SHA-256 de la llave pública completa, así que dos llaves no pueden compartir uno, y se rechaza una llave o un id de llave en otro formato.
+- El lockfile registra el id de la llave que verificó cada pack. Se rechaza una versión posterior firmada con otra llave, o sin firma.
 - Los packs oficiales vienen dentro de cuilo y no necesitan firma.
 
 Consulta [Firma un pack](/es-mx/packs/signing/).
@@ -141,7 +141,7 @@ Con `--require-attestation`, `signing.attestations` en tu configuración de usua
 
 ## Hashes del lockfile
 
-`cuilo.lock` registra el origen de cada pack y el hash SHA-256 de sus archivos. El archivo de firma no forma parte del hash. El pack de un [elemento de registro](/es-mx/packs/registry-items/#actualiza-un-elemento) se fija en cambio por los elementos que cuilo descargó: cuilo lo arma en cada proyecto, así que sus archivos cambian de una máquina a otra, pero todas reciben los mismos elementos. Uno fijado solo se arma con elementos en caché cuyo hash siga siendo el fijado, o con elementos descargados que lo tengan.
+`cuilo.lock` registra el origen de cada pack y el hash SHA-256 de sus archivos. El archivo de firma no forma parte del hash. Las computadoras cuánticas no debilitan SHA-256 de forma importante, así que los hashes y los ids de llave siguen siendo SHA-256, mientras que las firmas son ML-DSA-87. El pack de un [elemento de registro](/es-mx/packs/registry-items/#actualiza-un-elemento) se fija en cambio por los elementos que cuilo descargó: cuilo lo arma en cada proyecto, así que sus archivos cambian de una máquina a otra, pero todas reciben los mismos elementos. Uno fijado solo se arma con elementos en caché cuyo hash siga siendo el fijado, o con elementos descargados que lo tengan.
 
 - Un pack fijado se carga desde la caché, sin conexión.
 - Se rechaza un origen que ahora sirve otros archivos para la misma referencia fijada.
@@ -160,7 +160,7 @@ Un `cuilo.policy.toml` en la raíz del proyecto fija límites que cada plan debe
 
 - Un plan que rompe una regla muestra cada violación, y nada lo aplica. El código de salida es `3`, también con `--dry-run`, y ninguna opción pasa por encima de una política. Por MCP, `apply_plan` y `verify_plan` rechazan ese plan.
 - cuilo no descarga nada de un origen que `packs.sources` deja fuera, incluidos los packs que requiere un pack y las etiquetas de un espacio de nombres. Cuando la política no se puede leer, como una política de la organización a la que no se llega, cuilo no carga ninguno de los packs que fija el lockfile, y cada comando que necesita la política falla con su error.
-- Las llaves de `packs.signers` verifican firmas aunque tu configuración de usuario no confíe en ellas. Las llaves revocadas se siguen rechazando.
+- Las llaves cuyos ids lista `packs.signers` verifican firmas aunque tu configuración de usuario no confíe en ellas. Las llaves revocadas se siguen rechazando.
 - La política de un proyecto puede partir de una política de la organización fijada por su SHA-256. Una descarga con otro hash se rechaza, y el hash de la copia en caché se revisa en cada lectura. Una política del proyecto que intenta aflojar una regla de la organización se rechaza con un error que la nombra.
 - Ningún pack ni parche escribe `cuilo.policy.toml`, `cuilo.json` ni `cuilo.toml`, así que ningún pack puede apuntar a otro lado un espacio de nombres en el que confía la política. Protégelos con CODEOWNERS, sobre todo `cuilo.json` cuando la política lista un espacio de nombres como `@acme`.
 
@@ -178,6 +178,7 @@ El [directorio de la comunidad](/es-mx/packs/directory/) lista packs hospedados 
 ## Descargas y credenciales
 
 - Las descargas solo usan HTTPS y se validan contra los certificados de confianza del sistema operativo. Una descarga sigue como máximo 5 redirecciones, y solo a HTTPS.
+- El cliente HTTPS, rustls con aws-lc-rs, prefiere el intercambio de llaves poscuántico híbrido X25519MLKEM768. Los hosts que lo admiten, como cuilo.dev, dl.cuilo.dev y las descargas de versiones de GitHub, lo acuerdan, y los demás vuelven a X25519. Los certificados que prueban la identidad de un host siguen siendo clásicos.
 - Los archivos comprimidos se leen en memoria y nunca se extraen en disco. Solo se leen archivos regulares, así que se omiten los enlaces que haya dentro. Un archivo comprimido puede tener hasta 20,000 entradas y 64 MB de archivos.
 - Las credenciales vienen de tu configuración de usuario, nunca de la configuración del proyecto, así que un proyecto clonado no puede mandar tus tokens a otro lado. La configuración solo guarda el nombre de la variable de entorno que contiene el token.
 - Un token solo va a su propio host, nunca a un host al que redirija una descarga.
@@ -200,38 +201,48 @@ El texto de packs, proyectos y otros programas se escapa antes de que cuilo lo i
 
 ## Integridad de la instalación
 
-Todos los canales instalan los mismos binarios, compilados por GitHub Actions con su atestación:
+Todos los canales menos cargo instalan los mismos binarios, compilados por GitHub Actions con su atestación; `cargo install` compila cuilo desde el código:
 
-| Canal                                | Qué lo verifica                                                     |
-| ------------------------------------ | ------------------------------------------------------------------- |
-| npm, pnpm, bun, yarn                 | Integridad del lockfile, procedencia de npm (provenance)            |
-| Script de instalación (macOS, Linux) | SHA-256, y la firma cuando `minisign` está instalado                |
-| Script de instalación (Windows)      | SHA-256, y la firma cuando `minisign` está instalado                |
-| Homebrew                             | El SHA-256 de la fórmula                                            |
-| cargo                                | La firma (`cargo binstall`), las sumas de verificación de crates.io |
+| Canal                                | Qué lo verifica                                                   |
+| ------------------------------------ | ----------------------------------------------------------------- |
+| npm, pnpm, bun, yarn                 | Integridad del lockfile, procedencia de npm (provenance)          |
+| Script de instalación (macOS, Linux) | SHA-256, y la firma ML-DSA-87 cuando está OpenSSL 3.5 o posterior |
+| Script de instalación (Windows)      | SHA-256, y la firma ML-DSA-87 cuando está OpenSSL 3.5 o posterior |
+| Homebrew                             | El SHA-256 de la fórmula                                          |
+| cargo                                | Las sumas de verificación de crates.io                            |
 
 - El paquete de npm no tiene dependencias y no ejecuta nada al instalarse.
-- Los scripts de instalación solo descargan por HTTPS y no siguen redirecciones. `install.sh` además exige TLS 1.2 o más reciente. Con `CUILO_REQUIRE_SIGNATURE=1`, se niegan a instalar a menos que `minisign` verifique la firma.
-- `cuilo upgrade` y las actualizaciones automáticas solo reemplazan copias que instaló el script de instalación. Reemplazan el binario solo cuando el `SHA256SUMS` de la versión trae una firma válida de la llave de publicación integrada en cuilo, y el binario coincide con su checksum firmado. Las actualizaciones automáticas nunca bajan a una versión anterior, y `cuilo upgrade` solo lo hace con `--version`.
+- Los scripts de instalación solo descargan por HTTPS y no siguen redirecciones. `install.sh` además exige TLS 1.2 o más reciente. Revisan la firma ML-DSA-87 del binario con OpenSSL 3.5 o posterior: `CUILO_OPENSSL` si está definida, si no `openssl` en el `PATH` si puede, si no el `openssl@3` de Homebrew, o el de Git for Windows en Windows. El `openssl` propio de macOS es LibreSSL, que no puede. Sin uno, solo revisan el SHA-256 y lo dicen en su última línea; con `CUILO_REQUIRE_SIGNATURE=1`, en cambio, se niegan a instalar.
+- `cuilo upgrade` y las actualizaciones automáticas solo reemplazan copias que instaló el script de instalación. Reemplazan el binario solo cuando `SHA256SUMS.sig` es una firma válida del `SHA256SUMS` de la versión hecha con la llave de publicación integrada en cuilo, y el binario coincide con su checksum firmado. Las actualizaciones automáticas nunca bajan a una versión anterior, y `cuilo upgrade` solo lo hace con `--version`.
 - Para otras instalaciones globales, `cuilo upgrade` corre el gestor de paquetes que las instaló, como un programa con argumentos fijos y nunca a través de un shell, y ese gestor de paquetes revisa la descarga. No corre nada para una copia de un ejecutor de un solo uso como `npx`, ni para una en el `node_modules` de un proyecto. Las actualizaciones automáticas nunca corren un gestor de paquetes.
 - cuilo reconoce una instalación global por la carpeta en la que está su binario, y los nombres de carpeta pueden engañar. Por eso, antes de correr un gestor de paquetes, le pregunta dónde instala: `npm root -g`, `pnpm root -g`, `bun pm bin -g`, `yarn global dir` o `brew --cellar`, y para cargo `CARGO_INSTALL_ROOT`, `CARGO_HOME` o `~/.cargo`. Una copia fuera de esa carpeta, como una en una carpeta de proyecto llamada `yarn/global`, cuenta como del proyecto: `cuilo upgrade` explica por qué e imprime el comando en vez de correrlo.
 - El gestor de paquetes corre en tu carpeta de caché de cuilo, o en tu carpeta personal si no la hay, nunca en la carpeta desde la que corres `cuilo upgrade`. Así, la configuración de un proyecto clonado, como el `yarnPath` de Yarn, un alias de Cargo o `rust-toolchain.toml`, no puede dirigirlo. En Windows, cuilo solo inicia un programa que encuentra en una carpeta absoluta del `PATH`, nunca uno en la carpeta actual ni junto a cuilo.
-- `cargo binstall` nunca instala los binarios de QuickInstall, que la llave de publicación no firmó. El crate de cuilo desactiva esa alternativa, y `cuilo upgrade` además pasa `--disable-strategies quick-install`.
+- Para una instalación con cargo, `cuilo upgrade` corre `cargo install cuilo --locked --version <version>`, que compila desde el código y revisa las sumas de verificación de crates.io.
 - La búsqueda diaria de actualizaciones solo lee cuál es la versión más reciente, en el host de descarga y en GitHub. `updates = "off"` en tu configuración de usuario, o `CUILO_UPDATES=off`, la desactiva.
-- Cada firma nombra su versión y su archivo, así que no se puede reutilizar para otro archivo u otra versión.
+- El comentario de cada firma, que la firma también cubre, nombra su versión y su archivo, `cuilo <version> <file>`, o `cuilo <version>` para `SHA256SUMS`, así que no se puede reutilizar para otro archivo u otra versión.
 - El archivo que nombra la versión más reciente no está firmado, así que un cuilo estable rechaza una versión preliminar que aparezca ahí. Solo `--version` lleva una copia estable a una versión preliminar.
 - Aun así, quien controle el host de descarga podría nombrar una versión anterior, para que las actualizaciones se detengan, o una versión firmada que no es la más reciente. Por eso, antes de mover una copia sin `--version`, cuilo compara ese archivo con las versiones publicadas en GitHub de `TuentyFaiv/cuilo`, sin token. El canal estable debe nombrar la versión que GitHub marca como la más reciente. El canal de versiones preliminares debe nombrar la versión más alta entre las 10 más recientes de GitHub que no son borradores. Cuando los dos no coinciden sobre una versión más nueva, cuilo se queda donde está y nombra ambas, por ejemplo `cuilo stays at 2.0.0: dl.cuilo.dev/latest names 2.1.0, but GitHub's newest stable release is 2.0.5.` Mientras GitHub solo tenga una versión más nueva que la que nombra el archivo, como pasa mientras se publica una versión, la búsqueda en segundo plano nombra ambas solo cuando eso ya duró un día.
 - Cuando no se puede llegar a GitHub, o lo rechaza porque se agotó su límite de 60 solicitudes por hora sin token, nada se mueve: las actualizaciones automáticas no instalan nada y dicen por qué, y `cuilo upgrade` se detiene con un error. `cuilo upgrade --version <version>` sigue funcionando, porque tú eliges la versión.
 - Para ver dónde se compiló un binario: `gh attestation verify $(command -v cuilo) --repo TuentyFaiv/cuilo`.
+- Algunas revisiones no dependen de cuilo y siguen siendo clásicas: las atestaciones de artefactos de GitHub y la procedencia de npm son firmas de Sigstore con ECDSA, los tags de git firmados usan llaves clásicas, y Homebrew revisa el SHA-256 que fija la fórmula del tap. Solo las firmas propias de cuilo son poscuánticas.
 
-Cada archivo de una versión publicada se firma con esta llave de minisign:
-
-```text
-RWTFcgVmt+E7Xi77vi6Q/Yu68TJDTsBTKYHqOmyjSOY4VCgpEFCwl+dK
-```
+Cada archivo de una versión publicada, los binarios, `SHA256SUMS`, `install.sh` e `install.ps1`, se firma con la llave de publicación de cuilo, una llave ML-DSA-87, en un archivo junto a él: su nombre con `.sig` agregado, como `install.sh.sig`. La llave pública está en [`crates/cuilo/release-key.pub`](https://github.com/TuentyFaiv/cuilo/blob/main/crates/cuilo/release-key.pub), cuilo.dev la sirve para OpenSSL como [`release-key.pem`](/release-key.pem), e [Instalación](/es-mx/install/#qué-revisa-cada-canal) muestra su id de llave.
 
 :::note[El límite]
-Las sumas de verificación vienen del mismo host que los binarios, así que por sí solas solo detectan una descarga corrupta. La firma y la atestación son las que demuestran que una versión salió del workflow de publicación de cuilo. El primer `curl … | sh` confía en el host de descarga por HTTPS, como hacen rustup, Bun y Deno. Si quieres ir más allá, descarga `install.sh` junto con `install.sh.minisig`, verifícalos con `minisign -V -P <key> -m install.sh` y ejecuta el script con `CUILO_REQUIRE_SIGNATURE=1`. Los binarios de Windows y macOS todavía no tienen firma de código con Authenticode ni notarización de Apple.
+Las sumas de verificación vienen del mismo host que los binarios, así que por sí solas solo detectan una descarga corrupta. La firma y la atestación son las que demuestran que una versión salió del workflow de publicación de cuilo. El primer `curl … | sh` confía en el host de descarga por HTTPS, como hacen rustup, Bun y Deno. Si quieres ir más allá, revisa `install.sh` con su firma y OpenSSL 3.5 o posterior antes de correrlo, y ejecútalo con `CUILO_REQUIRE_SIGNATURE=1`:
+
+```sh
+curl --proto '=https' --tlsv1.2 -fsSLO https://dl.cuilo.dev/install.sh
+curl --proto '=https' --tlsv1.2 -fsSLO https://dl.cuilo.dev/install.sh.sig
+curl --proto '=https' --tlsv1.2 -fsSLO https://cuilo.dev/release-key.pem
+head -n 3 install.sh.sig > message && cat install.sh >> message
+sed -n 4p install.sh.sig | cut -c 11- | openssl base64 -d -A > signature
+openssl pkeyutl -verify -pubin -inkey release-key.pem -rawin -in message -sigfile signature
+sed -n 3p install.sh.sig   # comment cuilo <version> install.sh
+CUILO_REQUIRE_SIGNATURE=1 sh install.sh
+```
+
+OpenSSL imprime `Signature Verified Successfully`. Los binarios de Windows y macOS todavía no tienen firma de código con Authenticode ni notarización de Apple.
 :::
 
 Consulta [Instalación](/es-mx/install/).

@@ -3,6 +3,7 @@
 mod docs;
 mod release;
 mod revocations;
+mod signing;
 mod verify;
 
 use std::env;
@@ -39,10 +40,18 @@ Release tasks:
   npm <binaries> <out>      Write the npm packages from the release binaries
   formula <SHA256SUMS>      Print the Homebrew formula for this version
   revocation-comment <list> [<published>]
-                            Print the trusted comment that signs the revocation list today, after reading
-                            it as cuilo does and refusing it if it goes back from the published list
+                            Print the comment that signs the revocation list today, after reading it as
+                            cuilo does and refusing it if it goes back from the published list
   revocation-newest <list> <published>
-                            Print the path of whichever revocation list the other does not go back from";
+                            Print the path of whichever revocation list the other does not go back from
+  sign <secret key> <file> <comment>
+                            Write <file>.sig, an ML-DSA-87 signature with <comment>; the key's password is
+                            read from CUILO_KEY_PASSWORD
+  verify-signature <public key> <file> [<comment>]
+                            Check <file>.sig against the public key file, and its comment when given;
+                            print the comment
+  release-key <public key>  Make the public key file the release key: both copies in the crates and the
+                            line in each install script";
 
 /// Repository task made of one or more commands.
 #[derive(Clone, Copy, Debug)]
@@ -234,6 +243,21 @@ fn release_task(name: &str, args: &[String]) -> Option<Result<(), String>> {
 		}),
 		"revocation-newest" => path(0).and_then(|list| {
 			println!("{}", revocations::newest(&list, &path(1)?)?.display());
+			Ok(())
+		}),
+		"sign" => path(0).and_then(|key| {
+			let comment = args
+				.get(2)
+				.ok_or_else(|| format!("`sign` needs a comment\n\n{USAGE}"))?;
+			signing::sign(&key, &path(1)?, comment)
+		}),
+		"verify-signature" => path(0).and_then(|key| {
+			println!("{}", signing::verify(&key, &path(1)?, args.get(2).map(String::as_str))?);
+			Ok(())
+		}),
+		"release-key" => path(0).and_then(|public| {
+			let key = signing::release_key(&release::root(), &public)?;
+			println!("The release key is now {}.", key.id());
 			Ok(())
 		}),
 		"formula" => path(0).and_then(|sums| {

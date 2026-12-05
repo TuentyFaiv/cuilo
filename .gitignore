@@ -25,6 +25,8 @@ yarn-error.log*
 
 .DS_Store
 *.pem
+# The release public key, which `cargo xtask docs` generates for the docs site.
+!apps/docs/public/release-key.pem
 
 *~
 

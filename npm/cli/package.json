@@ -1,6 +1,6 @@
 {
 	"name": "@cuilo/cli",
-	"version": "2.0.0-alpha.2",
+	"version": "2.0.0-beta.0",
 	"private": true,
 	"description": "Generate projects and code from versioned, updatable packs, for humans and AI agents.",
 	"keywords": [

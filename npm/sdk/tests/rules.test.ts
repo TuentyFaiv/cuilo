@@ -3,10 +3,10 @@ import { readdir, readFile } from "node:fs/promises";
 
 import { licenseProblem } from "../src/directory/spdx.js";
 import { compareVersions, formatVersion, parseVersion, validateListing } from "../src/index.js";
-import { httpsUrl, isKeyId, isLogin, isPublicKey, plain } from "../src/text.js";
+import { httpsUrl, isKeyId, isLogin, plain } from "../src/text.js";
 import cases from "./fixtures/rust-cases.json" with { type: "json" };
 
-const KEY = "RWRoNVPtXUMWT93TXAEzSgMQZZO8ItvIHAOjovCmL8xjnEh0Jbz/QIcL";
+const KEY = "4f16435ded533568bcd1c9a8e0f7d2b6a3c5e4f1029384756afbecd1203948a7";
 /** What only Node has: its modules, `require`, `process` and `Buffer`. */
 const NODE_ONLY = /from "node:|require\(|\bprocess\.|\bBuffer\b/;
 
@@ -36,12 +36,10 @@ describe("text rules, as cuilo's Rust tests check them", () => {
 	});
 
 	test(cases.keys.from, () => {
-		const { logins, publicKeys, keyIds } = cases.keys;
+		const { logins, keyIds } = cases.keys;
 
 		expect(logins.valid.every(isLogin)).toBe(true);
 		expect(logins.invalid.some(isLogin)).toBe(false);
-		expect(publicKeys.valid.every(isPublicKey)).toBe(true);
-		expect(publicKeys.invalid.some(isPublicKey)).toBe(false);
 		expect(keyIds.valid.every(isKeyId)).toBe(true);
 		expect(keyIds.invalid.some(isKeyId)).toBe(false);
 	});
@@ -146,7 +144,7 @@ describe("validateListing, with the cases of cuilo's listing tests", () => {
 			"/maintainers: `maintainers` must name 1 to 10 GitHub logins",
 		]);
 		expect(messages(listing({ license: "the MIT one" }))[0]).toContain("is not an SPDX expression");
-		expect(messages(listing({ signer: "RW0" }))[0]).toContain("`signer` is not a minisign public key");
+		expect(messages(listing({ signer: "RW0" }))[0]).toContain("`signer` is not a key id");
 		expect(messages(listing({ homepage: "javascript:alert(1)" }))[0]).toContain("is not an `https://` URL");
 		const both = listing({ source: { github: "acme/packs", tarballs: ["https://acme.dev/ui.tar.gz"] } });
 		expect(messages(both)[0]).toContain("sets both `github` and `tarballs`");

@@ -172,7 +172,7 @@ impl ReviewedPacks for DirectoryDownload {
 				.packs
 				.into_iter()
 				.filter(|pack| pack.tier == Tier::Reviewed)
-				.map(|pack| (pack.name.to_string(), pack.signer.key))
+				.map(|pack| (pack.name.to_string(), pack.signer))
 				.collect(),
 		)
 	}

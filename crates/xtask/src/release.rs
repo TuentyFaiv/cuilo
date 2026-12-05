@@ -138,7 +138,7 @@ pub(crate) fn download_url() -> Result<String, String> {
 	brand(&root(), "DOWNLOAD_URL")
 }
 
-/// The minisign public key that signs release files; empty until the owner adds it.
+/// The ML-DSA-87 public key that signs release files.
 fn release_key(root: &Path) -> Result<String, String> {
 	Ok(read(&root.join("crates/cuilo/release-key.pub"))?.trim().to_owned())
 }
@@ -330,6 +330,12 @@ pub(crate) fn check() -> Result<Vec<String>, String> {
 	let shell = read(&root.join("install/install.sh"))?;
 	let powershell = read(&root.join("install/install.ps1"))?;
 	let cargo = read(&root.join("crates/cuilo/Cargo.toml"))?;
+	if !cargo.contains("disabled-strategies = [\"crate-meta-data\", \"quick-install\", \"compile\"]") {
+		problems.push(
+			"crates/cuilo/Cargo.toml must turn every cargo-binstall strategy off, since binstall cannot check the release signatures"
+				.to_owned(),
+		);
+	}
 	let expected = [
 		("install/install.sh", &shell, format!("download_url=\"{download}\"")),
 		("install/install.sh", &shell, format!("release_key=\"{key}\"")),
@@ -339,12 +345,6 @@ pub(crate) fn check() -> Result<Vec<String>, String> {
 			format!("$DownloadUrl = '{download}'"),
 		),
 		("install/install.ps1", &powershell, format!("$ReleaseKey = '{key}'")),
-		(
-			"crates/cuilo/Cargo.toml",
-			&cargo,
-			format!("pkg-url = \"{download}/v{{ version }}/"),
-		),
-		("crates/cuilo/Cargo.toml", &cargo, format!("pubkey = \"{key}\"")),
 	];
 	for (file, text, line) in expected {
 		if !text.contains(&line) {
@@ -364,13 +364,15 @@ pub(crate) fn check() -> Result<Vec<String>, String> {
 pub(crate) fn blockers() -> Result<Vec<String>, String> {
 	let root = root();
 	let mut blockers = Vec::new();
-	if release_key(&root)?.is_empty() {
-		blockers.push("crates/cuilo/release-key.pub is empty; add the minisign public key (RELEASING.md)".to_owned());
+	if cuilo_packs::signing::PublicKey::parse(&release_key(&root)?).is_none() {
+		blockers.push(
+			"crates/cuilo/release-key.pub is not an ML-DSA-87 public key; set it with `cargo xtask release-key`".to_owned(),
+		);
 	}
 	let download = brand(&root, "DOWNLOAD_URL")?;
 	if download.ends_with(".invalid") {
 		blockers.push(format!(
-			"brand::DOWNLOAD_URL is the placeholder `{download}`; set the Cloudflare download domain (RELEASING.md)"
+			"brand::DOWNLOAD_URL is the placeholder `{download}`; set the Cloudflare download domain"
 		));
 	}
 	for (path, unreleased) in CHANGELOGS {
@@ -385,14 +387,14 @@ pub(crate) fn blockers() -> Result<Vec<String>, String> {
 	let newest = changelog_versions(&root)?.into_iter().next();
 	match newest {
 		Some(newest) if newest.version != VERSION => blockers.push(format!(
-			"{}'s newest section is {}, but the workspace version is {VERSION}; bump the version (RELEASING.md)",
+			"{}'s newest section is {}, but the workspace version is {VERSION}; bump the version",
 			CHANGELOGS[0].0, newest.version
 		)),
 		_ => {
 			let folder = format!("{SITE_SCHEMAS}/v{VERSION}");
 			if schema_files(&root.join(&folder))? != schema_files(&root.join("schemas"))? {
 				blockers.push(format!(
-					"{folder} is missing or differs from schemas/; run `cargo xtask docs` (RELEASING.md)"
+					"{folder} is missing or differs from schemas/; run `cargo xtask docs`"
 				));
 			}
 		}

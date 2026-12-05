@@ -10,7 +10,7 @@ editUrl: false
 A pack listed in the community directory, as its author writes it in `listings/<namespace>/<name>.toml`. What the
 pack holds, such as its pieces and versions, is read from the pack itself, never from here.
 
-Editors can complete and check this file with its JSON Schema, [`listing.schema.json`](https://cuilo.dev/schemas/v2.0.0-alpha.2/listing.schema.json). A listing is `listings/<namespace>/<name>.toml` in the community directory's repository; `cuilo pack publish --list` writes it with a first line `#:schema https://cuilo.dev/schemas/v2.0.0-alpha.2/listing.schema.json`, which Taplo (Even Better TOML) and Tombi read. [List a pack](/packs/directory/) explains how listings are checked and merged. Other versions are listed in [JSON Schemas](/reference/schemas/).
+Editors can complete and check this file with its JSON Schema, [`listing.schema.json`](https://cuilo.dev/schemas/v2.0.0-beta.0/listing.schema.json). A listing is `listings/<namespace>/<name>.toml` in the community directory's repository; `cuilo pack publish --list` writes it with a first line `#:schema https://cuilo.dev/schemas/v2.0.0-beta.0/listing.schema.json`, which Taplo (Even Better TOML) and Tombi read. [List a pack](/packs/directory/) explains how listings are checked and merged. Other versions are listed in [JSON Schemas](/reference/schemas/).
 
 ## Fields
 
@@ -62,8 +62,8 @@ Format version; must be `1`.
 
 **Type:** `string` · required
 
-The minisign public key that signs every version, e.g. `RWQ…`; the directory refuses a version without a
-valid signature by it, and users' cuilo pins it. Changing it needs the maintainer's review.
+The id of the key that signs every version, the 64 hex digits `cuilo pack keygen` prints; the directory refuses
+a version without a valid signature by it, and users' cuilo pins it. Changing it needs the maintainer's review.
 
 ### `source`
 
@@ -83,11 +83,11 @@ With `github`, the pack's folder in the repository, which sets its tags as `cuil
 **Type:** `string` · optional
 
 A GitHub repository, `owner/name`, whose version tags each have the release `cuilo pack publish` creates: the
-tarball `<name>-<version>.tar.gz` and its `.minisig`. Set this or `tarballs`.
+tarball `<name>-<version>.tar.gz` and its `.sig`. Set this or `tarballs`.
 
 #### `source.tarballs`
 
 **Type:** `array of string` · optional
 
 `https://` URLs of `.tar.gz` or `.tgz` files, one per version, each with its signature at the same URL plus
-`.minisig`. Set this or `github`.
+`.sig`. Set this or `github`.

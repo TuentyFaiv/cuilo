@@ -9,7 +9,7 @@ editUrl: false
 
 The team policy at the project root: which packs a project accepts, and the most they may change in it.
 
-Editors can complete and check this file with its JSON Schema, [`policy.schema.json`](https://cuilo.dev/schemas/v2.0.0-alpha.2/policy.schema.json). Point editors at it with a first line `#:schema https://cuilo.dev/schemas/v2.0.0-alpha.2/policy.schema.json`, which Taplo (Even Better TOML) and Tombi read. The [team policies guide](/guides/team-policies/) explains each rule and how an org policy combines with a project's. Other versions are listed in [JSON Schemas](/reference/schemas/).
+Editors can complete and check this file with its JSON Schema, [`policy.schema.json`](https://cuilo.dev/schemas/v2.0.0-beta.0/policy.schema.json). Point editors at it with a first line `#:schema https://cuilo.dev/schemas/v2.0.0-beta.0/policy.schema.json`, which Taplo (Even Better TOML) and Tombi read. The [team policies guide](/guides/team-policies/) explains each rule and how an org policy combines with a project's. Other versions are listed in [JSON Schemas](/reference/schemas/).
 
 ## Fields
 
@@ -108,8 +108,8 @@ offline for more than a week, refuses every pack but official ones. Default `fal
 
 **Type:** `array of string` · optional
 
-Minisign public keys, e.g. `["RWQ…"]`; every pack except official ones must carry a valid signature by one of
-them. cuilo checks signatures by these keys even when your user config does not trust them, and still refuses
+Ids of signing keys, the 64 hex digits `cuilo pack keygen` prints; every pack except official ones must carry a
+valid signature by one of them. cuilo checks signatures by these keys even when your user config does not trust them, and still refuses
 revoked keys.
 
 #### `packs.sources`

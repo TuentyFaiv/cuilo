@@ -34,7 +34,7 @@ More commands:
 | `cuilo remove <pack/piece> [name] [--with-dependents]`          | Take a piece out: delete its unedited files, revert its patches                   |
 | `cuilo pack add <source>`                                       | Load and verify `gh:`, `git:`, `https://`, `registry:`, `./` packs                |
 | `cuilo pack capture <files…> --piece <name> --name UserCard`    | Turn project code into a piece of `packs/local`; the name needs two or more words |
-| `cuilo pack new <name>`, `cuilo pack keygen`                    | Start a pack with a sample piece; make a minisign key to sign packs               |
+| `cuilo pack new <name>`, `cuilo pack keygen`                    | Start a pack with a sample piece; make an ML-DSA-87 key to sign packs             |
 | `cuilo pack build [--sign <key>]`, `cuilo pack publish`         | Check a pack and write a reproducible tarball; release it on GitHub with `gh`     |
 | `cuilo log`, `cuilo detect`, `cuilo pack show <pack>`           | History, detected stack, a pack's pieces and inputs                               |
 | `cuilo trust [--revoke]`                                        | Let this project's own formatter, linters and checks run (formatting, `--verify`) |
@@ -47,24 +47,25 @@ codes: `0` done, `1` failed, `2` usage or confirmation needed, `3` plan rejected
 
 ### Installing a release
 
-Every channel installs the same binaries, built and attested by GitHub Actions and served from Cloudflare under `/v<version>/`; [RELEASING.md](RELEASING.md) describes how they are
-made and what protects them.
+Every channel installs the same binaries, built and attested by GitHub Actions and served from Cloudflare under `/v<version>/`; [Security](https://cuilo.dev/security/#install-integrity)
+describes what protects them.
 
-| Channel              | Command                                                                       | What checks it                                      |
-| -------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------- |
-| npm, pnpm, bun, yarn | `npm install --global @cuilo/cli`                                             | Lockfile integrity, npm provenance                  |
-| macOS, Linux         | `curl --proto '=https' --tlsv1.2 -fsSL https://dl.cuilo.dev/install.sh \| sh` | SHA-256, and the signature when `minisign` is there |
-| Windows              | `irm https://dl.cuilo.dev/install.ps1 \| iex`                                 | SHA-256, and the signature when `minisign` is there |
-| Homebrew             | `brew trust tuentyfaiv/tap/cuilo && brew install tuentyfaiv/tap/cuilo`        | The formula's SHA-256                               |
-| cargo                | `cargo binstall cuilo` or `cargo install cuilo --locked`                      | The signature (binstall), crates.io checksums       |
+| Channel              | Command                                                                       | What checks it                                                 |
+| -------------------- | ----------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| npm, pnpm, bun, yarn | `npm install --global @cuilo/cli`                                             | Lockfile integrity, npm provenance                             |
+| macOS, Linux         | `curl --proto '=https' --tlsv1.2 -fsSL https://dl.cuilo.dev/install.sh \| sh` | SHA-256, and the ML-DSA-87 signature with OpenSSL 3.5 or later |
+| Windows              | `irm https://dl.cuilo.dev/install.ps1 \| iex`                                 | SHA-256, and the ML-DSA-87 signature with OpenSSL 3.5 or later |
+| Homebrew             | `brew trust tuentyfaiv/tap/cuilo && brew install tuentyfaiv/tap/cuilo`        | The formula's SHA-256                                          |
+| cargo                | `cargo install cuilo --locked`                                                | crates.io checksums                                            |
 
 The npm package has no dependencies and runs
 nothing at install time: the package manager picks the one platform package (`@cuilo/cli-darwin-arm64`,
 `…-linux-x64-musl`, …) that matches the system. The install scripts put `cuilo` in `~/.cuilo/bin`
 (`CUILO_INSTALL` changes it; `CUILO_VERSION` or an argument picks a version, else the newest stable one, or the newest
 pre-release while there is no stable one). Until 2.0 is stable, npm's `latest` tag is the newest pre-release too, but
-Cargo installs a pre-release only when it is named: `cargo binstall cuilo --version <version>`.
-`CUILO_REQUIRE_SIGNATURE=1` makes the scripts refuse to install without checking the signature. Script copies update
+Cargo installs a pre-release only when it is named: `cargo install cuilo --locked --version <version>`. cargo-binstall
+can check only minisign signatures, so cuilo's crate turns it off. `CUILO_REQUIRE_SIGNATURE=1` makes the scripts refuse
+to install without checking the signature, and `CUILO_OPENSSL` names the OpenSSL they check it with. Script copies update
 themselves, once a day in the background or with `cuilo upgrade`, and only when the release's `SHA256SUMS` carries a
 valid signature by the release key built into cuilo; without `--version`, they never move to an older version. For
 global installs made another way, `cuilo upgrade` runs their package manager once it confirms the copy is in that
@@ -77,12 +78,10 @@ it is and says why. `updates = "notify"` or `"off"` in the user config, or `CUIL
 `cuilo upgrade --check` only reports what is available. To see where a binary was built, run
 `gh attestation verify $(command -v cuilo) --repo TuentyFaiv/cuilo`.
 
-Every release file is signed with this minisign key (also in
-[`crates/cuilo/release-key.pub`](crates/cuilo/release-key.pub)):
-
-```text
-RWTFcgVmt+E7Xi77vi6Q/Yu68TJDTsBTKYHqOmyjSOY4VCgpEFCwl+dK
-```
+Every release file is signed with cuilo's ML-DSA-87 release key, a post-quantum signature (NIST FIPS 204), in
+[`crates/cuilo/release-key.pub`](crates/cuilo/release-key.pub) and, for OpenSSL, at
+[cuilo.dev/release-key.pem](https://cuilo.dev/release-key.pem); the install page shows how to check a file by hand.
+cuilo's HTTPS downloads prefer the post-quantum key exchange X25519MLKEM768.
 
 ### Checking a plan before it lands
 
@@ -375,23 +374,24 @@ are not applied yet, and the pack description names them.
 
 ### Signatures
 
-A pack can be signed with [minisign](https://jedisct1.github.io/minisign/): sign the one-line message
-`cuilo pack <name> <version> <digest>` and put the signature in `pack.minisig` at the pack root (the signature is
-not part of the digest). Trust keys in your user config:
+A pack can be signed with an ML-DSA-87 key, a post-quantum signature (NIST FIPS 204): `cuilo pack keygen` makes a
+key, whose id is the SHA-256 of its public key in 64 hex digits, and `cuilo pack build --sign` signs the comment
+`cuilo pack <name> <version> <digest>`, writing the signature beside the tarball as `<tarball>.sig`, or as `pack.sig`
+at the pack root (the signature is not part of the digest). The signature carries its public key, so you trust a key
+by its id in your user config:
 
 ```toml
 [signing]
 require = true                 # refuse unsigned packs and packs signed by keys you have not trusted
-keys = { acme = "RWQ…" }       # minisign public keys
-revoked = ["1C3B7AE36BE79191"] # key ids refused even when the signature is valid
+keys = { acme = "4f16…" }      # key ids, 64 hex digits each
+revoked = ["9d3c…"]            # key ids refused even when the signature is valid
 ```
 
-A bad signature or a revoked key is always refused; cuilo also ships its own revocation list. The lockfile records
-the whole public key that signed each pack, not only its key id, and a later version signed by another key, or not
-signed, is refused. Two trusted keys with the same key id are refused as a config error. Official packs ship inside
-cuilo and need no signature. A namespace written with `@*` takes only packs signed by a trusted key, even without
-`require`, since any tag pushed to its repository could otherwise be picked as the newest version; a namespace pinned
-to one tag still takes unsigned packs.
+A bad signature or a revoked key is always refused; cuilo also ships its own revocation list. The lockfile records the
+id of the key that signed each pack, and a later version signed by another key, or not signed, is refused. Official
+packs ship inside cuilo and need no signature. A namespace written with `@*` takes only packs signed by a trusted key,
+even without `require`, since any tag pushed to its repository could otherwise be picked as the newest version; a
+namespace pinned to one tag still takes unsigned packs.
 
 ### Updating generated code
 

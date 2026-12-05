@@ -153,7 +153,7 @@
           "type": "array"
         },
         "signer": {
-          "description": "Minisign key that signed it, as in the user config's `signing.keys`; later versions need the same key.",
+          "description": "Id of the key that signed it, as in the user config's `signing.keys`; later versions need the same key.",
           "type": [
             "string",
             "null"

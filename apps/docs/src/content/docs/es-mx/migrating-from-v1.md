@@ -6,8 +6,8 @@ description: Qué era tfverse (v1), qué cambió en cuilo (v2), cómo cambiar un
 
 cuilo 2 reemplaza a tfverse, la CLI de v1. Es un programa nuevo, con otro nombre, otro paquete y otra forma de generar código. La mayoría de las opciones de v1 no tienen un equivalente directo, y esta página lo indica en cada caso.
 
-:::caution[cuilo 2 está en alfa]
-v2 se publica como versiones preliminares hasta la beta. Tu instalación de v1 sigue funcionando, y puedes tener las dos instaladas al mismo tiempo porque los comandos se llaman distinto.
+:::caution[cuilo 2 está en beta]
+v2 se publica como versiones preliminares hasta la 2.0.0. Tu instalación de v1 sigue funcionando, y puedes tener las dos instaladas al mismo tiempo porque los comandos se llaman distinto.
 :::
 
 ## Qué era v1

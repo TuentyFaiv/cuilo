@@ -53,7 +53,7 @@
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Trusted minisign public keys by name, e.g. `acme = \"RWQ…\"`.",
+          "description": "Trusted signing keys by name: their key ids, the 64 hex digits `cuilo pack keygen` prints, e.g. `acme = \"4f16…\"`.",
           "type": "object"
         },
         "require": {
@@ -62,7 +62,7 @@
           "type": "boolean"
         },
         "revoked": {
-          "description": "Ids of keys whose signatures are refused even when valid, e.g. `\"F7C5EF0A9B1D2E3C\"`.",
+          "description": "Ids of keys whose signatures are refused even when valid, 64 hex digits each.",
           "items": {
             "type": "string"
           },

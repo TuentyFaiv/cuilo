@@ -62,8 +62,8 @@ pub struct PackRules {
 	/// points to passes. cuilo downloads nothing from a source the list leaves out.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub sources: Option<Vec<String>>,
-	/// Minisign public keys, e.g. `["RWQ…"]`; every pack except official ones must carry a valid signature by one of
-	/// them. cuilo checks signatures by these keys even when your user config does not trust them, and still refuses
+	/// Ids of signing keys, the 64 hex digits `cuilo pack keygen` prints; every pack except official ones must carry a
+	/// valid signature by one of them. cuilo checks signatures by these keys even when your user config does not trust them, and still refuses
 	/// revoked keys.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub signers: Option<Vec<String>>,
@@ -150,7 +150,7 @@ pub(crate) struct Checked {
 	pub file: PolicyFile,
 	/// `packs.sources`, parsed.
 	pub sources: Option<Vec<SourcePattern>>,
-	/// `packs.signers`, trimmed.
+	/// `packs.signers`, trimmed and in lowercase.
 	pub signers: Option<Vec<String>>,
 	/// `packs.licenses`, parsed.
 	pub licenses: Option<Vec<Allowed>>,
@@ -256,15 +256,14 @@ fn check_extends(extends: &Extends) -> Result<(), String> {
 	Ok(())
 }
 
-/// The minisign public key `key`, trimmed, if it looks like one: `RW` and 54 more base64 characters.
+/// The key id `key`, trimmed and in lowercase, if it is one: 64 hex digits.
 fn check_key(key: &str) -> Result<String, String> {
 	let key = key.trim();
-	let base64 = |c: char| c.is_ascii_alphanumeric() || c == '+' || c == '/';
-	if key.len() == 56 && key.starts_with("RW") && key.chars().all(base64) {
-		Ok(key.to_owned())
+	if key.len() == 64 && key.chars().all(|c| c.is_ascii_hexdigit()) {
+		Ok(key.to_ascii_lowercase())
 	} else {
 		Err(format!(
-			"`{}` is not a minisign public key, such as the second line of a `.pub` file",
+			"`{}` is not a key id, the 64 hex digits `cuilo pack keygen` prints",
 			key.escape_debug()
 		))
 	}
@@ -274,7 +273,7 @@ fn check_key(key: &str) -> Result<String, String> {
 mod tests {
 	use super::*;
 
-	const KEY: &str = "RWRoNVPtXUMWT93TXAEzSgMQZZO8ItvIHAOjovCmL8xjnEh0Jbz/QIcL";
+	const KEY: &str = "4f16435ded533568bcd1c9a8e0f7d2b6a3c5e4f1029384756afbecd1203948a7";
 
 	fn error(text: &str) -> String {
 		PolicyFile::parse("cuilo.policy.toml", text).unwrap_err().to_string()
@@ -411,7 +410,7 @@ reason = "use rustls"
 	fn signers_and_licenses_should_be_checked_while_reading() {
 		assert_eq!(
 			error("schema_version = 1\n[packs]\nsigners = [\"RWQnope\"]\n"),
-			"`cuilo.policy.toml`: `packs.signers`: `RWQnope` is not a minisign public key, such as the second line of a `.pub` file"
+			"`cuilo.policy.toml`: `packs.signers`: `RWQnope` is not a key id, the 64 hex digits `cuilo pack keygen` prints"
 		);
 		assert_eq!(
 			error("schema_version = 1\n[packs]\nlicenses = [\"MIT OR Apache-2.0\"]\n"),

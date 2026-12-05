@@ -17,7 +17,6 @@ import {
 	isLogin,
 	isName,
 	isNamespace,
-	isPublicKey,
 	plain,
 	quoted,
 	token,
@@ -243,8 +242,8 @@ function packIssues(found: Found, pack: IndexedPack, at: string): void {
 		found.add(`${at}/maintainers`, "login", "`maintainers` must be GitHub logins");
 	}
 	indexSourceIssues(found, pack.source, `${at}/source`);
-	if (!(isPublicKey(pack.signer.key) && isKeyId(pack.signer.id))) {
-		found.add(`${at}/signer`, "signer", "`signer` is not a minisign key with its id");
+	if (!isKeyId(pack.signer)) {
+		found.add(`${at}/signer`, "signer", "`signer` is not a key id");
 	}
 	packContentIssues(found, pack, at);
 }
@@ -388,9 +387,8 @@ export function listingIssues(listing: Listing, path?: string): ValidationIssue[
 	}
 	found.add("/license", "license", licenseProblem(listing.license));
 	maintainerIssues(found, listing.maintainers);
-	if (!isPublicKey(listing.signer)) {
-		const message =
-			"`signer` is not a minisign public key, the line that starts with `RW` in the `.pub` file `cuilo pack keygen` writes";
+	if (!isKeyId(listing.signer)) {
+		const message = "`signer` is not a key id, the 64 lowercase hex digits `cuilo pack keygen` prints";
 		found.add("/signer", "signer", message);
 	}
 	listingSourceIssues(found, listing.source, "/source");

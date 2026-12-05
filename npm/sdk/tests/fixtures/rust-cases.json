@@ -188,13 +188,13 @@
 			"valid": ["TuentyFaiv", "a-b-1"],
 			"invalid": ["-a", "a--b", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
 		},
-		"publicKeys": {
-			"valid": ["RWRoNVPtXUMWT93TXAEzSgMQZZO8ItvIHAOjovCmL8xjnEh0Jbz/QIcL"],
-			"invalid": ["RWRoNVPtXUMWT93TXAEzSgMQZZO8ItvIHAOjovCmL8xjnEh0Jbz/QIc<"]
-		},
 		"keyIds": {
-			"valid": ["1C507A396C8260A0"],
-			"invalid": ["1c507a396c8260a0"]
+			"valid": ["0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"],
+			"invalid": [
+				"0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A",
+				"1C507A396C8260A0",
+				"RWRoNVPtXUMWT93TXAEzSgMQZZO8ItvIHAOjovCmL8xjnEh0Jbz/QIcL"
+			]
 		}
 	}
 }

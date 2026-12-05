@@ -208,9 +208,9 @@ pub enum EngineError {
 	SignerChanged {
 		/// Pack name.
 		name: Name,
-		/// Public key in the lockfile.
+		/// Id of the key in the lockfile.
 		expected: String,
-		/// Public key of this version's verified signature.
+		/// Id of the key of this version's verified signature.
 		actual: Option<String>,
 	},
 	/// The pack lacks the GitHub attestation, from the repository that attested the version in the lockfile.

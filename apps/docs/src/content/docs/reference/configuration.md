@@ -9,7 +9,7 @@ editUrl: false
 
 Project settings in `cuilo.json` or `cuilo.toml`, committed with the project.
 
-Editors can complete and check this file with its JSON Schema, [`config.schema.json`](https://cuilo.dev/schemas/v2.0.0-alpha.2/config.schema.json). Point editors at it with `"$schema": "https://cuilo.dev/schemas/v2.0.0-alpha.2/config.schema.json"` in `cuilo.json`, or with a first line `#:schema https://cuilo.dev/schemas/v2.0.0-alpha.2/config.schema.json` in `cuilo.toml`. Other versions are listed in [JSON Schemas](/reference/schemas/).
+Editors can complete and check this file with its JSON Schema, [`config.schema.json`](https://cuilo.dev/schemas/v2.0.0-beta.0/config.schema.json). Point editors at it with `"$schema": "https://cuilo.dev/schemas/v2.0.0-beta.0/config.schema.json"` in `cuilo.json`, or with a first line `#:schema https://cuilo.dev/schemas/v2.0.0-beta.0/config.schema.json` in `cuilo.toml`. Other versions are listed in [JSON Schemas](/reference/schemas/).
 
 ## Fields
 

@@ -1,4 +1,4 @@
-//! The minisign keys the cuilo project revokes: the list built into cuilo, and the newer one it downloads from the
+//! The signing keys the cuilo project revokes: the list built into cuilo, and the newer one it downloads from the
 //! download host at most once a day, signed by the release key, so a key revoked after a release is refused too.
 //! `CUILO_REVOCATIONS_URL` adds a list of its own, which can only revoke more keys.
 //!
@@ -18,24 +18,30 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use cuilo_core::brand;
 use cuilo_core::model::Digest;
 use cuilo_core::workspace::user_cache_dir;
-use minisign_verify::{PublicKey, Signature};
 use serde::{Deserialize, Serialize};
 
+use crate::signing::{PublicKey, Signature, is_key_id};
 use crate::transport::{Fetch, Offline};
 
 /// The list built into this cuilo.
 const BUILT_IN: &str = include_str!("../revoked-keys.txt");
 
-/// The minisign public key that signs cuilo's releases and the revocation list; a copy of the one `cuilo upgrade`
+/// The ML-DSA-87 public key that signs cuilo's releases and the revocation list; a copy of the one `cuilo upgrade`
 /// checks releases with.
 pub const RELEASE_KEY: &str = include_str!("../release-key.pub");
 
+/// The id of [`RELEASE_KEY`]; empty if it is not a public key, so nothing verifies.
+#[must_use]
+pub fn release_key_id() -> String {
+	PublicKey::parse(RELEASE_KEY).map(|key| key.id()).unwrap_or_default()
+}
+
 /// The environment variable that names another revocation list for cuilo to add to the official one: an `https://`
-/// URL, or the full path of a file, with its signature beside it at the same place with `.minisig` added.
+/// URL, or the full path of a file, with its signature beside it at the same place with `.sig` added.
 pub const REVOCATIONS_URL_VAR: &str = "CUILO_REVOCATIONS_URL";
 
-/// The environment variable with the minisign public key that the list `CUILO_REVOCATIONS_URL` names is signed
-/// with; the release key when unset.
+/// The environment variable with the id of the key that signs the list `CUILO_REVOCATIONS_URL` names; the release key
+/// when unset.
 pub const REVOCATIONS_KEY_VAR: &str = "CUILO_REVOCATIONS_KEY";
 
 /// The environment variable that, set to `1` in a debug build, keeps cuilo from downloading the official list, so
@@ -51,13 +57,13 @@ pub const MAX_AGE_DAYS: u64 = 90;
 const FILE_NAME: &str = "revoked-keys.txt";
 
 /// What the signature's file name adds to the list's.
-const SIGNATURE_SUFFIX: &str = ".minisig";
+const SIGNATURE_SUFFIX: &str = ".sig";
 
 /// The largest list cuilo reads.
 const MAX_LIST_BYTES: usize = 1024 * 1024;
 
 /// The largest signature cuilo reads.
-const MAX_SIGNATURE_BYTES: usize = 4096;
+const MAX_SIGNATURE_BYTES: usize = crate::signing::MAX_SIGNATURE_BYTES;
 
 /// How long a check lasts: cuilo downloads the list at most this often.
 const DAY: u64 = 24 * 60 * 60;
@@ -68,8 +74,8 @@ const STALE: u64 = 7 * DAY;
 /// How many hex digits of the SHA-256 the cache file's name has.
 const CACHE_HASH_LEN: usize = 16;
 
-/// What the trusted comment of the list's signature says before the serial and the day, so no other file the release
-/// key signs passes for the list.
+/// What the comment of the list's signature says before the serial and the day, so no other file the release key signs
+/// passes for the list.
 const SIGNED_COMMENT: &str = concat!(cuilo_core::brand_name!(), " revoked-keys");
 
 /// A revocation list: its serial and the key ids it revokes.
@@ -77,13 +83,13 @@ const SIGNED_COMMENT: &str = concat!(cuilo_core::brand_name!(), " revoked-keys")
 pub struct List {
 	/// Raised with every change of the keys.
 	pub serial: u64,
-	/// Key ids, 16 uppercase hex digits each.
+	/// Key ids, 64 lowercase hex digits each.
 	pub keys: BTreeSet<String>,
 }
 
 impl List {
 	/// Reads a list: `#` starts a comment, the first other line is `serial <N>`, a whole number above 0 without
-	/// leading zeros, and every other line is a key id of 16 hex digits, optionally followed by a comment.
+	/// leading zeros, and every other line is a key id of 64 hex digits, optionally followed by a comment.
 	pub fn parse(text: &str) -> Result<Self, String> {
 		let mut serial = None;
 		let mut keys = BTreeSet::new();
@@ -107,11 +113,11 @@ impl List {
 					serial = Some(value);
 				}
 				Some(_) if is_key_id(line) => {
-					keys.insert(line.to_ascii_uppercase());
+					keys.insert(line.to_ascii_lowercase());
 				}
 				Some(_) => {
 					return Err(format!(
-						"line {number}: `{}` is not a key id of 16 hex digits",
+						"line {number}: `{}` is not a key id of 64 hex digits",
 						line.escape_debug()
 					));
 				}
@@ -130,12 +136,12 @@ impl List {
 				.lines()
 				.map(str::trim)
 				.filter(|line| is_key_id(line))
-				.map(str::to_ascii_uppercase)
+				.map(str::to_ascii_lowercase)
 				.collect(),
 		})
 	}
 
-	/// The trusted comment that signs this list on `day`, which cuilo checks exactly:
+	/// The comment that signs this list on `day`, which cuilo checks exactly:
 	/// `cuilo revoked-keys <serial> <YYYY-MM-DD>`.
 	#[must_use]
 	pub fn signed_comment(&self, day: Day) -> String {
@@ -301,11 +307,6 @@ fn parse_serial(text: &str) -> Option<u64> {
 	text.parse().ok()
 }
 
-/// Whether `text` is a key id: 16 hex digits.
-fn is_key_id(text: &str) -> bool {
-	text.len() == 16 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
 /// A list whose signature verified, and the day its signed comment names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Signed {
@@ -314,9 +315,9 @@ struct Signed {
 }
 
 impl Signed {
-	/// The list in `text` when `signature` is `key`'s signature of it, with the trusted comment
+	/// The list in `text` when `signature` is its signature by the key with the id `key`, with the comment
 	/// `cuilo revoked-keys <serial> <YYYY-MM-DD>` naming the list's serial and the day it was signed.
-	fn verified(text: &[u8], signature: &[u8], key: &PublicKey) -> Result<Self, String> {
+	fn verified(text: &[u8], signature: &[u8], key: &str) -> Result<Self, String> {
 		if text.len() > MAX_LIST_BYTES {
 			return Err(format!("the list is larger than {MAX_LIST_BYTES} bytes"));
 		}
@@ -325,14 +326,17 @@ impl Signed {
 		}
 		let signature = std::str::from_utf8(signature)
 			.ok()
-			.and_then(|signature| Signature::decode(signature).ok())
-			.ok_or_else(|| format!("`{FILE_NAME}{SIGNATURE_SUFFIX}` is not a minisign signature"))?;
-		key
-			.verify(text, &signature, false)
-			.map_err(|_| "its signature does not match it".to_owned())?;
+			.and_then(Signature::parse)
+			.ok_or_else(|| format!("`{FILE_NAME}{SIGNATURE_SUFFIX}` is not a cuilo signature"))?;
+		if signature.key_id() != key {
+			return Err(format!("it is signed by the key {}", signature.key_id()));
+		}
+		if !signature.verifies(text) {
+			return Err("its signature does not match it".to_owned());
+		}
 		let text = std::str::from_utf8(text).map_err(|_| "it is not UTF-8 text".to_owned())?;
 		let list = List::parse(text)?;
-		let comment = signature.trusted_comment();
+		let comment = signature.comment();
 		let day = comment
 			.strip_prefix(&format!("{SIGNED_COMMENT} {} ", list.serial))
 			.and_then(Day::parse);
@@ -400,7 +404,7 @@ impl Against {
 struct Remote {
 	/// An `https://` URL, or the full path of a file.
 	location: String,
-	/// The minisign public key the list must be signed with.
+	/// The id of the key the list must be signed with, in lowercase.
 	key: String,
 	/// How warnings name that key.
 	key_label: String,
@@ -465,7 +469,7 @@ impl State {
 
 	/// Writes the state to `file` while holding its lock file, over what another cuilo wrote meanwhile: of the two
 	/// lists, the newer one stays. Returns what was written.
-	fn store(self, file: &Path, key: &PublicKey, floor: Option<&List>, now: u64) -> Self {
+	fn store(self, file: &Path, key: &str, floor: Option<&List>, now: u64) -> Self {
 		if let Some(dir) = file.parent() {
 			let _ = fs::create_dir_all(dir);
 		}
@@ -485,7 +489,7 @@ impl State {
 
 	/// This state with the list of `disk`, which another cuilo wrote, when that one is newer and keeps every key this
 	/// one's revokes.
-	fn merged(mut self, disk: Self, key: &PublicKey, floor: Option<&List>, now: u64) -> Self {
+	fn merged(mut self, disk: Self, key: &str, floor: Option<&List>, now: u64) -> Self {
 		let Some(theirs) = disk.list(key, floor) else {
 			return self;
 		};
@@ -502,7 +506,7 @@ impl State {
 	}
 
 	/// The kept list, when its signature still verifies with `key` and it does not go back from `floor`.
-	fn list(&self, key: &PublicKey, floor: Option<&List>) -> Option<Signed> {
+	fn list(&self, key: &str, floor: Option<&List>) -> Option<Signed> {
 		let signed = Signed::verified(self.list.as_ref()?.as_bytes(), self.signature.as_ref()?.as_bytes(), key).ok()?;
 		floor
 			.is_none_or(|floor| signed.list.goes_back_from(floor).is_none())
@@ -539,12 +543,13 @@ impl Remote {
 	/// The list at `location` signed by `key`, kept in the folder `cache_dir` in a file named by [`cache_file_name`].
 	fn new(
 		location: String,
-		key: String,
+		key: &str,
 		key_label: String,
 		floored: bool,
 		cache_dir: Option<&Path>,
 		fetch: Arc<dyn Fetch>,
 	) -> Self {
+		let key = key.trim().to_ascii_lowercase();
 		let cache = cache_dir.map(|dir| dir.join(cache_file_name(&location, &key)));
 		Self {
 			location,
@@ -560,16 +565,17 @@ impl Remote {
 	/// The newest verified list: the kept one, replaced by a download when a day has passed since the last check.
 	/// Says through `notify` why a download was refused, and when the list is old.
 	fn load(&self, now: u64, built_in: &List, notify: &dyn Fn(&str)) -> Option<List> {
-		let Ok(key) = PublicKey::from_base64(self.key.trim()) else {
+		let key = self.key.as_str();
+		if !is_key_id(key) {
 			notify(&format!(
-				"{} is not a minisign public key, so cuilo checks packs only against the list of revoked signing keys built into it",
+				"{} is not a key id, so cuilo checks packs only against the list of revoked signing keys built into it",
 				self.key_label
 			));
 			return None;
-		};
+		}
 		let floor = self.floored.then_some(built_in);
 		let mut state = self.cache.as_deref().map(State::read).unwrap_or_default();
-		let mut current = state.list(&key, floor);
+		let mut current = state.list(key, floor);
 		if let Some(file) = &self.cache
 			&& state.after(now)
 		{
@@ -585,7 +591,7 @@ impl Remote {
 			if state.first_checked_at == 0 {
 				state.first_checked_at = now;
 			}
-			match self.refresh(&key, floor, current.as_ref(), &state, now, notify) {
+			match self.refresh(key, floor, current.as_ref(), &state, now, notify) {
 				Ok((fresh, text, signature)) => {
 					state.keep(text, signature, now);
 					current = Some(fresh);
@@ -593,8 +599,8 @@ impl Remote {
 				Err(reason) => state.error = Some(reason),
 			}
 			if let Some(file) = &self.cache {
-				state = state.store(file, &key, floor, now);
-				current = state.list(&key, floor);
+				state = state.store(file, key, floor, now);
+				current = state.list(key, floor);
 			}
 		}
 		let warnings = [
@@ -611,7 +617,7 @@ impl Remote {
 	/// `current`; otherwise why not, also said through `notify` when a list came but cuilo ignored it.
 	fn refresh(
 		&self,
-		key: &PublicKey,
+		key: &str,
 		floor: Option<&List>,
 		current: Option<&Signed>,
 		state: &State,
@@ -699,7 +705,7 @@ impl Remote {
 		})
 	}
 
-	/// The list and its signature, from the URL or the file and the same place with `.minisig` added.
+	/// The list and its signature, from the URL or the file and the same place with `.sig` added.
 	fn download(&self) -> Result<(Vec<u8>, Vec<u8>), String> {
 		let signature = format!("{}{SIGNATURE_SUFFIX}", self.location);
 		if self.location.starts_with("https://") {
@@ -879,7 +885,7 @@ impl Revocations {
 	) -> Self {
 		let remote = Remote::new(
 			location.into(),
-			key.into(),
+			&key.into(),
 			"the cuilo release key".to_owned(),
 			true,
 			cache,
@@ -901,7 +907,7 @@ impl Revocations {
 			Some(key) => (key, format!("the key in `{REVOCATIONS_KEY_VAR}`")),
 			None => (official.key.clone(), official.key_label.clone()),
 		};
-		let floored = key.trim() == official.key.trim();
+		let floored = key.trim().eq_ignore_ascii_case(&official.key);
 		if floored && location == official.location {
 			return self;
 		}
@@ -909,7 +915,7 @@ impl Revocations {
 			offline: official.offline,
 			..Remote::new(
 				location,
-				key,
+				&key,
 				key_label,
 				floored,
 				official.cache.as_deref().and_then(Path::parent),
@@ -940,7 +946,7 @@ impl Revocations {
 		let var = |name: &str| std::env::var(name).ok().filter(|value| !value.trim().is_empty());
 		let official = Remote::new(
 			official_location(),
-			RELEASE_KEY.trim().to_owned(),
+			&release_key_id(),
 			"the cuilo release key".to_owned(),
 			true,
 			user_cache_dir().as_deref(),
@@ -1031,11 +1037,11 @@ impl Revocations {
 		self
 	}
 
-	/// Whether the key with the id `id`, as minisign prints it, is revoked; the first call that the built-in list
-	/// does not answer loads the remote lists.
+	/// Whether the key with the id `id` is revoked; the first call that the built-in list does not answer loads the
+	/// remote lists.
 	#[must_use]
 	pub fn revokes(&self, id: &str) -> bool {
-		let id = id.trim().to_ascii_uppercase();
+		let id = id.trim().to_ascii_lowercase();
 		if self.built_in.keys.contains(&id) {
 			return true;
 		}
@@ -1084,22 +1090,21 @@ pub(crate) mod tests {
 	const START: u64 = 1_800_000_000;
 
 	/// A release key made for one test run, which signs lists the way the revocations workflow does.
-	pub(crate) struct ListKey(minisign::KeyPair);
+	pub(crate) struct ListKey(crate::signing::SigningKey);
 
 	impl ListKey {
 		pub(crate) fn new() -> Self {
-			Self(minisign::KeyPair::generate_unencrypted_keypair().unwrap())
+			Self(crate::signing::SigningKey::generate().unwrap())
 		}
 
+		/// Its key id.
 		pub(crate) fn public(&self) -> String {
-			self.0.pk.to_base64()
+			self.0.public().id()
 		}
 
-		/// `text` and its signature, with `comment` as the trusted comment.
+		/// `text` and its signature, with `comment`.
 		pub(crate) fn sign_as(&self, text: &str, comment: &str) -> (String, String) {
-			let signature = minisign::sign(Some(&self.0.pk), &self.0.sk, text.as_bytes(), Some(comment), None)
-				.unwrap()
-				.into_string();
+			let signature = self.0.sign(comment, text.as_bytes()).unwrap().to_text();
 			(text.to_owned(), signature)
 		}
 
@@ -1142,7 +1147,7 @@ pub(crate) mod tests {
 		fn serve_at(&self, url: &str, (list, signature): &(String, String)) {
 			let mut files = self.files.lock().unwrap();
 			files.insert(url.to_owned(), list.clone().into_bytes());
-			files.insert(format!("{url}.minisig"), signature.clone().into_bytes());
+			files.insert(format!("{url}.sig"), signature.clone().into_bytes());
 		}
 
 		fn unplug(&self) {
@@ -1234,15 +1239,14 @@ pub(crate) mod tests {
 
 		/// The serial of the list in the cache file of `URL`.
 		fn cached_serial(&self) -> Option<u64> {
-			let key = PublicKey::from_base64(&self.key.public()).unwrap();
 			State::read(&self.cache_file())
-				.list(&key, None)
+				.list(&self.key.public(), None)
 				.map(|signed| signed.list.serial)
 		}
 	}
 
-	const ONE: &str = "1C507A396C8260A0";
-	const TWO: &str = "4F16435DED533568";
+	const ONE: &str = "1c507a396c8260a0d1e2f3a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8";
+	const TWO: &str = "4f16435ded533568bcd1c9a8e0f7d2b6a3c5e4f1029384756afbecd1203948a7";
 
 	#[test]
 	fn the_built_in_revocation_list_should_parse() {
@@ -1254,16 +1258,20 @@ pub(crate) mod tests {
 
 	#[test]
 	fn parse_should_read_the_serial_then_key_ids_with_comments() {
-		let list = List::parse("# revoked\n\nserial 7 # a comment\n1c507a396c8260a0 # leaked\n4F16435DED533568\n").unwrap();
+		let list = List::parse(&format!(
+			"# revoked\n\nserial 7 # a comment\n{ONE} # leaked\n{}\n",
+			TWO.to_ascii_uppercase()
+		))
+		.unwrap();
 
 		assert_eq!(list.serial, 7);
 		assert_eq!(list.keys, BTreeSet::from([ONE.to_owned(), TWO.to_owned()]));
 		let no_serial = "line 1: expected `serial <N>`, a whole number above 0 without leading zeros, before any key";
-		assert_eq!(List::parse("1C507A396C8260A0\n").unwrap_err(), no_serial);
+		assert_eq!(List::parse(&format!("{ONE}\n")).unwrap_err(), no_serial);
 		assert_eq!(List::parse("serial 0\n").unwrap_err(), no_serial);
 		assert_eq!(
 			List::parse("serial 1\nRWQ\n").unwrap_err(),
-			"line 2: `RWQ` is not a key id of 16 hex digits"
+			"line 2: `RWQ` is not a key id of 64 hex digits"
 		);
 		assert_eq!(List::parse("# nothing\n").unwrap_err(), "it has no `serial <N>` line");
 	}
@@ -1406,8 +1414,8 @@ pub(crate) mod tests {
 		let setup = Setup::new();
 		setup.served.serve(&setup.key.list(2, &[ONE]));
 		assert!(setup.session().revokes(ONE));
-		let forged = ListKey::new().list(3, &[]);
-		setup.served.serve(&forged);
+		let forger = ListKey::new();
+		setup.served.serve(&forger.list(3, &[]));
 		setup.clock.advance(DAY);
 
 		assert!(setup.session().revokes(ONE), "the cached list still applies");
@@ -1425,7 +1433,8 @@ pub(crate) mod tests {
 		assert_eq!(
 			warnings[0],
 			format!(
-				"the list of revoked signing keys downloaded from {URL} does not verify with the cuilo release key (its signature does not match it), so cuilo ignored it and keeps checking packs against its copy, serial 2, downloaded 1 day ago, and the list built into it"
+				"the list of revoked signing keys downloaded from {URL} does not verify with the cuilo release key (it is signed by the key {}), so cuilo ignored it and keeps checking packs against its copy, serial 2, downloaded 1 day ago, and the list built into it",
+				forger.public()
 			)
 		);
 		assert!(
@@ -1445,7 +1454,7 @@ pub(crate) mod tests {
 	#[test]
 	fn the_signed_comment_should_name_the_serial_and_the_day_exactly() {
 		let key = ListKey::new();
-		let public = PublicKey::from_base64(&key.public()).unwrap();
+		let public = key.public();
 		let text = "serial 6\n";
 
 		for comment in [
@@ -1525,7 +1534,7 @@ pub(crate) mod tests {
 		assert_eq!(
 			setup.warnings(),
 			[format!(
-				"the list of revoked signing keys downloaded from {URL}, serial 4, leaves out 1C507A396C8260A0 that serial 3 revokes, so cuilo ignored it: a revoked key stays revoked"
+				"the list of revoked signing keys downloaded from {URL}, serial 4, leaves out {ONE} that serial 3 revokes, so cuilo ignored it: a revoked key stays revoked"
 			)]
 		);
 		setup.served.serve(&setup.key.list(5, &[ONE, TWO]));
@@ -1800,7 +1809,7 @@ pub(crate) mod tests {
 		let (text, signature) = setup.key.list(2, &[ONE]);
 		let file = dir.path().join("revoked-keys.txt");
 		fs::write(&file, text).unwrap();
-		fs::write(dir.path().join("revoked-keys.txt.minisig"), signature).unwrap();
+		fs::write(dir.path().join("revoked-keys.txt.sig"), signature).unwrap();
 		let session = Revocations::new(file.to_string_lossy(), setup.key.public(), None, Arc::new(Offline));
 
 		assert!(session.revokes(ONE));

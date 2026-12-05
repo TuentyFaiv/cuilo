@@ -362,9 +362,9 @@ export function githubApiArchiveUrl(spec: GitHubSpec): string {
 	return `https://api.github.com/repos/${spec.owner}/${spec.repo}/tarball/${spec.reference}`;
 }
 
-/** The signature cuilo reads beside the tarball at `url`: the same URL with `.minisig` added to its path. */
+/** The signature cuilo reads beside the tarball at `url`: the same URL with `.sig` added to its path. */
 export function signatureUrl(url: string): string {
 	const split = url.search(QUERY_OR_FRAGMENT);
 	const at = split === -1 ? url.length : split;
-	return `${url.slice(0, at)}.minisig${url.slice(at)}`;
+	return `${url.slice(0, at)}.sig${url.slice(at)}`;
 }

@@ -27,9 +27,9 @@ use crate::model::{
 use crate::template::{self, Example, Expr, Replacer};
 
 const PACK_MANIFEST: &str = "pack.toml";
-/// The pack's minisign signature, kept out of its digest.
-pub const SIGNATURE_FILE: &str = "pack.minisig";
-const MAX_SIGNATURE_SIZE: usize = 4096;
+/// The pack's signature, kept out of its digest.
+pub const SIGNATURE_FILE: &str = "pack.sig";
+const MAX_SIGNATURE_SIZE: usize = 16 * 1024;
 const MIGRATIONS_DIR: &str = "migrations/";
 const MAX_RULE_SIZE: usize = 64 * 1024;
 const PIECE_MANIFEST: &str = "piece.toml";
@@ -211,22 +211,22 @@ impl Pack {
 		self.rules.get(path).map(String::as_str)
 	}
 
-	/// The contents of `pack.minisig`, if the pack is signed.
+	/// The contents of `pack.sig`, if the pack is signed.
 	#[must_use]
 	pub fn signature(&self) -> Option<&str> {
 		self.signature.as_deref()
 	}
 
-	/// What a signature covers: the name, version and digest, one line.
+	/// The comment its signature covers: `cuilo pack <name> <version> <digest>`.
 	#[must_use]
-	pub fn signed_message(&self) -> String {
+	pub fn signed_comment(&self) -> String {
 		format!(
-			"cuilo pack {} {} {}\n",
+			"cuilo pack {} {} {}",
 			self.manifest.name, self.manifest.version, self.digest
 		)
 	}
 
-	/// The same pack, verified as signed by `key`, a minisign public key as the user config writes it.
+	/// The same pack, verified as signed by the key with the id `key`, as the user config writes it.
 	#[must_use]
 	pub fn with_signer(mut self, key: impl Into<String>) -> Self {
 		self.signer = Some(key.into());
@@ -245,8 +245,7 @@ impl Pack {
 		self
 	}
 
-	/// The trusted public key whose signature was verified, if any; the whole key, since the 8-byte
-	/// key id minisign prints is only a label that any other key can carry.
+	/// The id of the trusted key whose signature was verified, if any: the SHA-256 of its public key.
 	#[must_use]
 	pub fn signer(&self) -> Option<&str> {
 		self.signer.as_deref()

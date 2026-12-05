@@ -401,7 +401,7 @@ mod tests {
 	use super::super::programs::Ran;
 	use super::*;
 
-	const KEY: &str = "RWRoNVPtXUMWT93TXAEzSgMQZZO8ItvIHAOjovCmL8xjnEh0Jbz/QIcL";
+	const KEY: &str = "4f16435ded533568bcd1c9a8e0f7d2b6a3c5e4f1029384756afbecd1203948a7";
 	const SOURCE: &str = "https://github.com/acme/packs/releases/download/v1.2.0/acme-ui-1.2.0.tar.gz";
 
 	fn pack() -> Pack {
@@ -542,7 +542,9 @@ mod tests {
 		let rekeyed = propose(
 			&gh_as(
 				"acme",
-				Some(listed("RWRoNVPtXUMWT9wCGHLqD4K3gkD+SjXlwrRy/T5OvDi5hxeTdxJ/6HVN")),
+				Some(listed(
+					"9d3c2b1a0f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a392817061f2e",
+				)),
 			),
 			&pack(),
 			"acme/packs",

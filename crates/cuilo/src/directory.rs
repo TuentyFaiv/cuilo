@@ -17,7 +17,7 @@ use cuilo_core::directory::{
 use cuilo_core::model::Digest;
 use cuilo_packs::directory::{Skipped, verify_listing};
 use cuilo_packs::transport::Fetch;
-use cuilo_packs::{Credentials, Library, Resolver, signer_id};
+use cuilo_packs::{Credentials, Library, Resolver};
 use serde_json::json;
 
 use crate::cli::{DirectoryCheckArgs, DirectoryCommand, DirectoryIndexArgs};
@@ -235,13 +235,12 @@ fn verify(resolver: &Resolver, listing: &Listing) -> (Vec<String>, Vec<Finding>)
 	for problem in crate::author::pack_problems(&newest.pack) {
 		findings.push(reject(format!("{}: {problem}", newest.source)));
 	}
-	let key_id = signer_id(&listing.signer).unwrap_or_default();
 	let pairs: Vec<(cuilo_core::Pack, String)> = verified
 		.iter()
 		.map(|one| (one.pack.clone(), one.source.clone()))
 		.collect();
 	let mut versions = Vec::new();
-	match IndexedPack::new(listing, Tier::Signed, &key_id, &pairs) {
+	match IndexedPack::new(listing, Tier::Signed, &pairs) {
 		Ok(entry) => versions.extend(entry.versions.iter().map(|version| version.version.to_string())),
 		Err(error) => findings.push(reject(format!("the directory cannot show it: {error}"))),
 	}
@@ -399,13 +398,12 @@ fn build(root: &Path, fetch: &Arc<dyn Fetch>, credentials: &Credentials) -> anyh
 		} else {
 			Tier::Signed
 		};
-		let key_id = signer_id(&listing.signer).unwrap_or_default();
 		let pairs: Vec<(cuilo_core::Pack, String)> = verified.into_iter().map(|one| (one.pack, one.source)).collect();
 		if pairs.is_empty() {
 			left_out.push(format!("`{path}`: no version verified"));
 			continue;
 		}
-		match IndexedPack::new(listing, tier, &key_id, &pairs) {
+		match IndexedPack::new(listing, tier, &pairs) {
 			Ok(entry) => packs.push(entry),
 			Err(error) => left_out.push(format!("`{path}`: {error}")),
 		}
@@ -577,15 +575,16 @@ mod tests {
 		}
 	}
 
-	struct Key(minisign::KeyPair);
+	struct Key(cuilo_packs::signing::SigningKey);
 
 	impl Key {
 		fn new() -> Self {
-			Self(minisign::KeyPair::generate_unencrypted_keypair().unwrap())
+			Self(cuilo_packs::signing::SigningKey::generate().unwrap())
 		}
 
+		/// Its key id, as listings name it.
 		fn public(&self) -> String {
-			self.0.pk.to_base64()
+			self.0.public().id()
 		}
 	}
 
@@ -607,21 +606,12 @@ mod tests {
 			("pieces/card/files/card.ts".to_owned(), b"export {};\n".to_vec()),
 		]);
 		let pack = Pack::from_files(files.clone()).unwrap();
-		let message = pack.signed_message();
-		let signature = minisign::sign(
-			Some(&key.0.pk),
-			&key.0.sk,
-			message.as_bytes(),
-			Some(message.trim_end()),
-			None,
-		)
-		.unwrap()
-		.into_string();
+		let signature = key.0.sign(&pack.signed_comment(), b"").unwrap().to_text();
 		served.put(
 			&url(name, version),
 			Ok(write_archive(&format!("{name}-{version}"), &files).unwrap()),
 		);
-		served.put(&format!("{}.minisig", url(name, version)), Ok(signature.into_bytes()));
+		served.put(&format!("{}.sig", url(name, version)), Ok(signature.into_bytes()));
 	}
 
 	/// A listing of `name` in `namespace` with the tarball of `version`, kept by `maintainers`.

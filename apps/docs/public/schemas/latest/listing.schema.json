@@ -12,14 +12,14 @@
           ]
         },
         "github": {
-          "description": "A GitHub repository, `owner/name`, whose version tags each have the release `cuilo pack publish` creates: the\ntarball `<name>-<version>.tar.gz` and its `.minisig`. Set this or `tarballs`.",
+          "description": "A GitHub repository, `owner/name`, whose version tags each have the release `cuilo pack publish` creates: the\ntarball `<name>-<version>.tar.gz` and its `.sig`. Set this or `tarballs`.",
           "type": [
             "string",
             "null"
           ]
         },
         "tarballs": {
-          "description": "`https://` URLs of `.tar.gz` or `.tgz` files, one per version, each with its signature at the same URL plus\n`.minisig`. Set this or `github`.",
+          "description": "`https://` URLs of `.tar.gz` or `.tgz` files, one per version, each with its signature at the same URL plus\n`.sig`. Set this or `github`.",
           "items": {
             "type": "string"
           },
@@ -74,7 +74,7 @@
       "type": "integer"
     },
     "signer": {
-      "description": "The minisign public key that signs every version, e.g. `RWQ…`; the directory refuses a version without a\nvalid signature by it, and users' cuilo pins it. Changing it needs the maintainer's review.",
+      "description": "The id of the key that signs every version, the 64 hex digits `cuilo pack keygen` prints; the directory refuses\na version without a valid signature by it, and users' cuilo pins it. Changing it needs the maintainer's review.",
       "type": "string"
     },
     "source": {

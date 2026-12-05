@@ -22,8 +22,6 @@ anyhow.workspace = true
 clap.workspace = true
 clap_complete.workspace = true
 clap_mangen.workspace = true
-minisign.workspace = true
-minisign-verify.workspace = true
 rpassword.workspace = true
 semver.workspace = true
 serde.workspace = true
@@ -42,18 +40,11 @@ insta.workspace = true
 predicates.workspace = true
 tempfile.workspace = true
 
+# cargo-binstall checks only minisign signatures, and cuilo's releases carry ML-DSA-87 ones, so every strategy is off
+# and binstall refuses: an unchecked binary or a third-party build would replace the signed one. Install with the
+# install script, or build from source with `cargo install cuilo --locked`.
 [package.metadata.binstall]
-pkg-url = "https://dl.cuilo.dev/v{ version }/{ name }-{ target }{ binary-ext }"
-pkg-fmt = "bin"
-# QuickInstall serves third-party builds that the release key never signed, and compiling would silently replace the
-# signed binary with a source build; `cargo install` is the way to build from source.
-disabled-strategies = ["quick-install", "compile"]
-
-# cargo-binstall refuses a binary whose minisign signature does not match this key.
-[package.metadata.binstall.signing]
-algorithm = "minisign"
-pubkey = "RWTFcgVmt+E7Xi77vi6Q/Yu68TJDTsBTKYHqOmyjSOY4VCgpEFCwl+dK"
-file = "{ url }.minisig"
+disabled-strategies = ["crate-meta-data", "quick-install", "compile"]
 
 [lints]
 workspace = true

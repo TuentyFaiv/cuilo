@@ -154,7 +154,7 @@ fn manifest(dir: &Path) -> anyhow::Result<PackManifest> {
 /// What to do once the workflow is written, with `tag` as the example version tag.
 pub(super) fn next_steps(tag: &str) -> String {
 	format!(
-		"Before the first release, add the secrets {SECRETS} to the `release` environment of the repository on GitHub, set the repository variable CUILO_PUBLIC_KEY to your public key, then commit and push the workflow. Each version tag you push then releases that version:\n  git tag {tag} && git push origin {tag}\nSee {}/packs/publish/#publish-from-ci",
+		"Before the first release, add the secrets {SECRETS} to the `release` environment of the repository on GitHub, set the repository variable CUILO_KEY_ID to your key id, then commit and push the workflow. Each version tag you push then releases that version:\n  git tag {tag} && git push origin {tag}\nSee {}/packs/publish/#publish-from-ci",
 		brand::DOCS_URL
 	)
 }
@@ -398,7 +398,7 @@ mod tests {
 				"          path: |\n",
 				"            ${{ steps.build.outputs.tarball-path }}\n",
 				"            ${{ steps.build.outputs.tarball-path }}.sha256\n",
-				"            ${{ steps.build.outputs.tarball-path }}.minisig\n",
+				"            ${{ steps.build.outputs.tarball-path }}.sig\n",
 			)),
 			"{text}"
 		);
@@ -417,16 +417,16 @@ mod tests {
 
 		assert_eq!(
 			text
-				.matches("          CUILO_PUBLIC_KEY: ${{ vars.CUILO_PUBLIC_KEY }}\n")
+				.matches("          CUILO_KEY_ID: ${{ vars.CUILO_KEY_ID }}\n")
 				.count(),
 			2,
 			"{text}"
 		);
 		assert_eq!(scripts.len(), 4);
 		assert!(scripts.iter().all(|script| !script.contains("${{")), "{scripts:#?}");
-		assert!(scripts[1].contains("\"$CUILO_PUBLIC_KEY\""), "{}", scripts[1]);
+		assert!(scripts[1].contains("\"$CUILO_KEY_ID\""), "{}", scripts[1]);
 		assert!(
-			scripts[3].contains("--key \"${CUILO_PUBLIC_KEY:-$PUBLIC_KEY}\""),
+			scripts[3].contains("--key \"${CUILO_KEY_ID:-$KEY_ID}\""),
 			"{}",
 			scripts[3]
 		);

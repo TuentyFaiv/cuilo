@@ -10,8 +10,9 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
+argon2.workspace = true
+aws-lc-rs.workspace = true
 flate2.workspace = true
-minisign-verify.workspace = true
 rustls = { workspace = true, optional = true }
 rustls-native-certs = { workspace = true, optional = true }
 tar.workspace = true
@@ -28,8 +29,6 @@ default = ["remote"]
 remote = ["dep:rustls", "dep:rustls-native-certs", "dep:ureq"]
 
 [dev-dependencies]
-# Signs packs in tests, as `cuilo pack build --sign` does.
-minisign.workspace = true
 tempfile.workspace = true
 
 [lints]

@@ -744,7 +744,7 @@ mod tests {
 			"{local}"
 		);
 		assert!(
-			official.contains("offers only 0.2.0, the version built into this cuilo"),
+			official.contains("offers only 0.3.0, the version built into this cuilo"),
 			"{official}"
 		);
 	}
@@ -1003,7 +1003,7 @@ mod tests {
 	}
 
 	/// Writes the pack the test signatures sign, `acme-ui` 1.0.0, into `vendor/packs/ui`, with `atom` as its
-	/// template and `signature` as its `pack.minisig`.
+	/// template and `signature` as its `pack.sig`.
 	fn signed_ui(project: &Path, atom: &str, signature: Option<&str>) {
 		let mut files = vec![
 			(
@@ -1017,7 +1017,7 @@ mod tests {
 			("pieces/atom/files/atom.ts".to_owned(), atom.to_owned()),
 		];
 		if let Some(signature) = signature {
-			files.push(("pack.minisig".to_owned(), signature.to_owned()));
+			files.push(("pack.sig".to_owned(), signature.to_owned()));
 		}
 		write(&project.join("vendor/packs/ui"), &files);
 	}
@@ -1025,7 +1025,7 @@ mod tests {
 	fn trust(require: bool, revoked: &[&str]) -> Trust {
 		Trust::new(&SigningConfig {
 			require,
-			keys: BTreeMap::from([("acme".to_owned(), TRUSTED_KEY.to_owned())]),
+			keys: BTreeMap::from([("acme".to_owned(), TRUSTED_KEY.clone())]),
 			revoked: revoked.iter().map(|id| (*id).to_owned()).collect(),
 			attestations: false,
 		})
@@ -1044,14 +1044,21 @@ mod tests {
 				.requirements(&app, &Lockfile::default())
 		};
 
-		let signed = resolve("x\n", Some(TRUSTED_SIG), trust(true, &[])).unwrap();
-		let tampered = error(resolve("tampered\n", Some(TRUSTED_SIG), trust(false, &[])));
+		let signed = resolve("x\n", Some(TRUSTED_SIG.as_str()), trust(true, &[])).unwrap();
+		let tampered = error(resolve("tampered\n", Some(TRUSTED_SIG.as_str()), trust(false, &[])));
 		let unsigned = error(resolve("x\n", None, trust(true, &[])));
-		let revoked = error(resolve("x\n", Some(TRUSTED_SIG), trust(false, &["4F16435DED533568"])));
+		let revoked = error(resolve(
+			"x\n",
+			Some(TRUSTED_SIG.as_str()),
+			trust(false, &[TRUSTED_KEY.as_str()]),
+		));
 
-		assert_eq!(signed[0].signer(), Some(TRUSTED_KEY));
+		assert_eq!(signed[0].signer(), Some(TRUSTED_KEY.as_str()));
 		assert!(
-			tampered.starts_with("`app 1.0.0` requires `@local/ui` ^1: pack `acme-ui`: the signature by key 4F16435DED533568 does not match its files"),
+			tampered.starts_with(&format!(
+				"`app 1.0.0` requires `@local/ui` ^1: pack `acme-ui`: the signature by key {} does not match its files",
+				*TRUSTED_KEY
+			)),
 			"{tampered}"
 		);
 		assert!(

@@ -25,7 +25,7 @@ fn published(path: &Path) -> Result<Option<List>, String> {
 	}
 }
 
-/// The trusted comment that signs the list in `path` on `day`, refused when it goes back from the list published in
+/// The comment that signs the list in `path` on `day`, refused when it goes back from the list published in
 /// `published`, if any.
 pub(crate) fn comment(path: &Path, published_at: Option<&Path>, day: Day) -> Result<String, String> {
 	let list = read(path)?;
@@ -63,8 +63,8 @@ pub(crate) fn newest<'a>(ours: &'a Path, published_at: &'a Path) -> Result<&'a P
 mod tests {
 	use super::*;
 
-	const ONE: &str = "1C507A396C8260A0";
-	const TWO: &str = "4F16435DED533568";
+	const ONE: &str = "1c507a396c8260a0d1e2f3a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8";
+	const TWO: &str = "4f16435ded533568bcd1c9a8e0f7d2b6a3c5e4f1029384756afbecd1203948a7";
 
 	/// A folder with `name` holding `text` for each of `files`.
 	fn lists(files: &[(&str, &str)]) -> tempfile::TempDir {
@@ -124,7 +124,7 @@ mod tests {
 			("lower.txt", "serial 2 is lower than serial 3"),
 			(
 				"dropped.txt",
-				"serial 4 leaves out 1C507A396C8260A0 that serial 3 revokes",
+				"serial 4 leaves out 1c507a396c8260a0d1e2f3a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8 that serial 3 revokes",
 			),
 			("other.txt", "it revokes other keys under the same serial 3"),
 		] {
@@ -155,10 +155,8 @@ mod tests {
 		assert_eq!(newest(&ours, &path("older.txt")).unwrap(), ours);
 		assert_eq!(newest(&ours, &ours).unwrap(), ours);
 		assert_eq!(newest(&ours, &path("missing.txt")).unwrap(), ours);
-		assert!(
-			newest(&ours, &path("conflict.txt"))
-				.unwrap_err()
-				.contains("serial 4 leaves out 1C507A396C8260A0 that serial 3 revokes")
-		);
+		assert!(newest(&ours, &path("conflict.txt")).unwrap_err().contains(
+			"serial 4 leaves out 1c507a396c8260a0d1e2f3a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8 that serial 3 revokes"
+		));
 	}
 }

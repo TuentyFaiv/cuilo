@@ -1,8 +1,8 @@
 name: Revocations
 
-# Signs crates/cuilo-packs/revoked-keys.txt, the minisign keys the cuilo project revokes, with the release key and
-# publishes it with its signature at dl.cuilo.dev/revoked-keys.txt, which cuilo reads at most once a day. The trusted
-# comment, `cuilo revoked-keys <serial> <YYYY-MM-DD>`, names the day it is signed. release.yml calls this workflow for
+# Signs crates/cuilo-packs/revoked-keys.txt, the signing keys the cuilo project revokes, with the ML-DSA-87 release key
+# and publishes it with its signature at dl.cuilo.dev/revoked-keys.txt, which cuilo reads at most once a day. The
+# signature's comment, `cuilo revoked-keys <serial> <YYYY-MM-DD>`, names the day it is signed. release.yml calls this workflow for
 # every release, so the list is signed again at least that often, and cuilo warns when its newest list was signed more
 # than 90 days ago. The publishing job waits for approval of the `release` environment (signing key, R2 credentials),
 # runs only for `main` and release tags, checks out the run's commit, and refuses a list that goes back from the
@@ -15,7 +15,9 @@ on:
   workflow_dispatch:
   workflow_call:
     secrets:
-      MINISIGN_SECRET_KEY:
+      CUILO_RELEASE_KEY:
+        required: true
+      CUILO_RELEASE_KEY_PASSWORD:
         required: true
       R2_ACCESS_KEY_ID:
         required: true
@@ -89,7 +91,7 @@ jobs:
             fi
             : > "$published"
           fi
-      - name: Choose the list and its trusted comment
+      - name: Choose the list and its comment
         id: list
         env:
           REF_TYPE: ${{ github.ref_type }}
@@ -105,17 +107,17 @@ jobs:
           echo "comment=$comment" >> "$GITHUB_OUTPUT"
       - name: Sign the list
         env:
-          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          CUILO_RELEASE_KEY: ${{ secrets.CUILO_RELEASE_KEY }}
+          CUILO_KEY_PASSWORD: ${{ secrets.CUILO_RELEASE_KEY_PASSWORD }}
           COMMENT: ${{ steps.list.outputs.comment }}
         run: |
-          sudo apt-get update && sudo apt-get install --yes minisign
           key="$RUNNER_TEMP/release.key"
           trap 'rm -f "$key"' EXIT
-          (umask 077 && printf '%s\n' "$MINISIGN_SECRET_KEY" > "$key")
-          public="$(cat crates/cuilo/release-key.pub)"
-          # The trusted comment binds the signature to the list, its serial and the day, as cuilo checks.
-          minisign -S -s "$key" -m dist/revoked-keys.txt -t "$COMMENT"
-          [ "$(minisign -V -Q -P "$public" -m dist/revoked-keys.txt)" = "$COMMENT" ]
+          (umask 077 && printf '%s\n' "$CUILO_RELEASE_KEY" > "$key")
+          unset CUILO_RELEASE_KEY
+          # The comment binds the signature to the list, its serial and the day, as cuilo checks.
+          cargo xtask sign "$key" dist/revoked-keys.txt "$COMMENT"
+          [ "$(cargo xtask verify-signature crates/cuilo/release-key.pub dist/revoked-keys.txt "$COMMENT")" = "$COMMENT" ]
       - name: Upload the list and its signature
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -134,7 +136,7 @@ jobs:
           }
           # Not cached by the CDN, so the list and its signature are always read as a pair.
           put revoked-keys.txt dist/revoked-keys.txt
-          put revoked-keys.txt.minisig dist/revoked-keys.txt.minisig
+          put revoked-keys.txt.sig dist/revoked-keys.txt.sig
           echo "Published the revocation list: $COMMENT"
       - name: Check what the download host serves, as cuilo does
         env:
@@ -142,7 +144,6 @@ jobs:
         run: |
           url="$(cargo xtask download-url)"
           curl --proto '=https' --tlsv1.2 -fsS "$url/revoked-keys.txt" -o "$RUNNER_TEMP/served"
-          curl --proto '=https' --tlsv1.2 -fsS "$url/revoked-keys.txt.minisig" -o "$RUNNER_TEMP/served.minisig"
+          curl --proto '=https' --tlsv1.2 -fsS "$url/revoked-keys.txt.sig" -o "$RUNNER_TEMP/served.sig"
           cmp "$RUNNER_TEMP/served" dist/revoked-keys.txt
-          comment="$(minisign -V -Q -P "$(cat crates/cuilo/release-key.pub)" -m "$RUNNER_TEMP/served" -x "$RUNNER_TEMP/served.minisig")"
-          [ "$comment" = "$COMMENT" ]
+          cargo xtask verify-signature crates/cuilo/release-key.pub "$RUNNER_TEMP/served" "$COMMENT"

@@ -159,7 +159,7 @@ cuilo pack propose ui/atom status-badge
 ```
 
 ```text
-Wrote .cuilo/proposals/ui-atom-ac558820d1.patch: your edits to ui/atom status-badge, on the templates of ui 0.2.0 (official:ui).
+Wrote .cuilo/proposals/ui-atom-ac558820d1.patch: your edits to ui/atom status-badge, on the templates of ui 0.3.0 (official:ui).
 Mapped, each rendered back to your lines with the piece's inputs:
   pieces/atom/files/svelte/example-atom/example-atom.svelte
     src/ui/atoms/status-badge/status-badge.svelte:2, `statusBadge` → `exampleAtom` (name), `StatusBadge` → `ExampleAtom` (name)

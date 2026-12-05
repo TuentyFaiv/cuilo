@@ -14,8 +14,7 @@ const URL_CHARS = /^[A-Za-z0-9\-._~:/?#[\]@!$&()*+,;=%]*$/;
 const AUTHORITY_END = /[/?#]/;
 const HOST_LABEL = /^[A-Za-z0-9-]+$/;
 const LOGIN_CHARS = /^[A-Za-z0-9-]+$/;
-const PUBLIC_KEY = /^RW[A-Za-z0-9+/=]{54}$/;
-const KEY_ID = /^[0-9A-F]{16}$/;
+const KEY_ID = /^[0-9a-f]{64}$/;
 const UPPERCASE = /[A-Z]/;
 const ASCII_UPPERCASE = /[A-Z]+/g;
 const NAME = /^[a-z](?:[a-z0-9]|-(?=[a-z0-9])){0,63}$/;
@@ -134,12 +133,7 @@ export function isNamespace(text: string): boolean {
 	return isLogin(text) && !UPPERCASE.test(text);
 }
 
-/** Whether `text` could be a minisign public key: `RW` and 54 more base64 characters. */
-export function isPublicKey(text: string): boolean {
-	return PUBLIC_KEY.test(text);
-}
-
-/** Whether `text` is a minisign key id as minisign prints it: 16 uppercase hex digits. */
+/** Whether `text` is a key id as cuilo prints it: the SHA-256 of an ML-DSA-87 public key, 64 lowercase hex digits. */
 export function isKeyId(text: string): boolean {
 	return KEY_ID.test(text);
 }

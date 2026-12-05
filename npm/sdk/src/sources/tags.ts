@@ -21,7 +21,7 @@ export interface VersionTag {
 export interface ListingRelease extends VersionTag {
 	/** The release tarball, `<name>-<version>.tar.gz`. */
 	url: string;
-	/** Its signature, the tarball's URL with `.minisig` added. */
+	/** Its signature, the tarball's URL with `.sig` added. */
 	signatureUrl: string;
 }
 

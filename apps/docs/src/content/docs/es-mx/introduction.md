@@ -7,7 +7,7 @@ description: Qué hace cuilo, las ideas detrás (packs, piezas, variantes, plane
 cuilo genera código en tu proyecto a partir de **packs** versionados: componentes, recursos REST, middleware y otras piezas de una app. Ves cada cambio como un plan antes de que se escriba nada. El código que agrega es tuyo y puedes editarlo. Cuando el pack publica una versión nueva, `cuilo update` fusiona los cambios con los archivos que editaste.
 
 :::note
-cuilo 2 está en alfa: [instálalo](/es-mx/install/) para probarlo, y espera cambios incompatibles hasta la beta.
+cuilo 2 está en beta: [instálalo](/es-mx/install/) para probarlo. Hasta la 2.0, los formatos y comandos todavía pueden cambiar, y el [registro de cambios](/es-mx/changelog/) enumera cada cambio incompatible y qué hacer.
 :::
 
 ## Packs y piezas

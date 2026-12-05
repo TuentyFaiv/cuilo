@@ -777,7 +777,7 @@ mod tests {
 		let npx = running(dir.path(), exe, UpdatePolicy::Notify, "2.0.0");
 		let fetch = newer_release(BINARY);
 
-		check(&fetch, KEY, &npx, at(NOW));
+		check(&fetch, &KEY, &npx, at(NOW));
 		assert!(asked(&fetch).is_empty(), "it looked for a release");
 		assert_eq!(State::load(dir.path()), State::default());
 
@@ -976,7 +976,7 @@ mod tests {
 		let new = running(&old.dir, old.exe.clone(), UpdatePolicy::Auto, "99.0.0");
 		let watch = |running: Running| Watch { running, warning: None };
 
-		check(&newer_release(BINARY), KEY, &old, at(NOW));
+		check(&newer_release(BINARY), &KEY, &old, at(NOW));
 		let old = watch(old);
 
 		assert_eq!(old.settle(NOW + 1), Vec::<String>::new());
@@ -1065,7 +1065,7 @@ mod tests {
 		let old = script_install(dir.path(), UpdatePolicy::Auto)?;
 		let fetch = newer_release(BINARY);
 
-		check(&fetch, KEY, &old, at(NOW));
+		check(&fetch, &KEY, &old, at(NOW));
 
 		assert_eq!(fs::read(&old.exe)?, BINARY);
 		let state = State::load(&old.dir);
@@ -1094,7 +1094,7 @@ mod tests {
 		for running in [&npm, &notify] {
 			let fetch = newer_release(BINARY);
 
-			check(&fetch, KEY, running, at(NOW));
+			check(&fetch, &KEY, running, at(NOW));
 
 			assert_eq!(fs::read(&running.exe)?, b"old");
 			assert!(!downloaded(&fetch), "it downloaded the release");
@@ -1111,7 +1111,7 @@ mod tests {
 		let mut pre = release_server(BINARY);
 		pre.bodies.push((channel_url("latest"), b"99.0.0-beta.1\n".to_vec()));
 
-		check(&pre, KEY, &script, at(NOW));
+		check(&pre, &KEY, &script, at(NOW));
 
 		assert_eq!(fs::read(&script.exe)?, b"old");
 		assert_eq!(asked(&pre).len(), 1, "it went past the channel");
@@ -1125,7 +1125,7 @@ mod tests {
 		);
 		assert_eq!((state.latest, state.updated), (None, None));
 
-		check(&newer_release(BINARY), KEY, &script, at(NOW + DAY));
+		check(&newer_release(BINARY), &KEY, &script, at(NOW + DAY));
 		assert_eq!(fs::read(&script.exe)?, BINARY, "the stable channel stopped working");
 		assert_eq!(State::load(&script.dir).error, None);
 		Ok(())
@@ -1137,7 +1137,7 @@ mod tests {
 		let script = script_install(dir.path(), UpdatePolicy::Auto)?;
 		let fetch = newer_release(b"evil");
 
-		check(&fetch, KEY, &script, at(NOW));
+		check(&fetch, &KEY, &script, at(NOW));
 		assert_eq!(fs::read(&script.exe)?, b"old");
 		let state = State::load(&script.dir);
 		assert!(
@@ -1150,9 +1150,9 @@ mod tests {
 		assert_eq!(state.updated, None);
 		let tries = asked(&fetch).len();
 
-		check(&fetch, KEY, &script, at(NOW + 3600));
+		check(&fetch, &KEY, &script, at(NOW + 3600));
 		assert_eq!(asked(&fetch).len(), tries, "it checked again within a day");
-		check(&fetch, KEY, &script, at(NOW + DAY));
+		check(&fetch, &KEY, &script, at(NOW + DAY));
 		assert!(asked(&fetch).len() > tries, "it did not retry the next day");
 		Ok(())
 	}
@@ -1165,8 +1165,8 @@ mod tests {
 		let fetch = newer_release(BINARY);
 		fs::write(script.dir.join(LOCK_FILE), "")?;
 
-		check(&fetch, KEY, &script, SystemTime::now());
-		check(&fetch, KEY, &off, SystemTime::now());
+		check(&fetch, &KEY, &script, SystemTime::now());
+		check(&fetch, &KEY, &off, SystemTime::now());
 
 		assert_eq!(
 			asked(&fetch).len(),
@@ -1188,7 +1188,7 @@ mod tests {
 			warning: None,
 		};
 
-		check(&fetch, KEY, &script, at(NOW));
+		check(&fetch, &KEY, &script, at(NOW));
 
 		assert_eq!(fs::read(&script.exe)?, b"old");
 		assert!(!downloaded(&fetch), "it downloaded a release GitHub does not name");
@@ -1206,7 +1206,7 @@ mod tests {
 			"it held a copy already there"
 		);
 
-		check(&newer_release(BINARY), KEY, &script, at(NOW + DAY));
+		check(&newer_release(BINARY), &KEY, &script, at(NOW + DAY));
 		assert_eq!(fs::read(&script.exe)?, BINARY, "it stayed held once the sources agreed");
 		assert_eq!(State::load(&script.dir).held, None);
 		Ok(())
@@ -1222,7 +1222,7 @@ mod tests {
 			.refused
 			.push((GITHUB_LATEST.to_owned(), "the server answered HTTP 403".to_owned()));
 
-		check(&fetch, KEY, &script, at(NOW));
+		check(&fetch, &KEY, &script, at(NOW));
 
 		assert_eq!(fs::read(&script.exe)?, b"old");
 		assert!(!downloaded(&fetch));
@@ -1249,16 +1249,16 @@ mod tests {
 			warning: None,
 		};
 
-		check(&frozen, KEY, &notify, at(NOW));
+		check(&frozen, &KEY, &notify, at(NOW));
 		assert_eq!(
 			watch.settle(NOW),
 			Vec::<String>::new(),
 			"it noticed a release still on its way"
 		);
-		check(&frozen, KEY, &notify, at(NOW + 3600));
+		check(&frozen, &KEY, &notify, at(NOW + 3600));
 		assert_eq!(watch.settle(NOW + 3600), Vec::<String>::new());
 
-		check(&frozen, KEY, &notify, at(NOW + DAY));
+		check(&frozen, &KEY, &notify, at(NOW + DAY));
 		assert_eq!(
 			watch.settle(NOW + DAY),
 			["cuilo stays at 2.0.0: dl.cuilo.dev/latest names 2.0.0, but GitHub's newest stable release is 2.1.0."]
@@ -1272,7 +1272,7 @@ mod tests {
 		let script = script_install(dir.path(), UpdatePolicy::Auto)?;
 		let publishing = channel_and_github(BINARY, "2.0.0", Some("99.0.0"));
 
-		check(&publishing, KEY, &script, at(NOW));
+		check(&publishing, &KEY, &script, at(NOW));
 
 		assert_eq!(fs::read(&script.exe)?, b"old");
 		assert!(
@@ -1291,7 +1291,7 @@ mod tests {
 			"it said the sources disagree"
 		);
 
-		check(&newer_release(BINARY), KEY, &script, at(NOW + 3600));
+		check(&newer_release(BINARY), &KEY, &script, at(NOW + 3600));
 		assert_eq!(fs::read(&script.exe)?, BINARY, "it waited a day after a held check");
 		Ok(())
 	}
@@ -1300,10 +1300,10 @@ mod tests {
 	fn check_should_forget_a_release_a_held_check_no_longer_finds() -> anyhow::Result<()> {
 		let dir = tempfile::tempdir()?;
 		let notify = script_install(dir.path(), UpdatePolicy::Notify)?;
-		check(&newer_release(BINARY), KEY, &notify, at(NOW));
+		check(&newer_release(BINARY), &KEY, &notify, at(NOW));
 		assert_eq!(State::load(&notify.dir).latest, Some(version("99.0.0")));
 
-		check(&channel_and_github(BINARY, "2.0.0", None), KEY, &notify, at(NOW + DAY));
+		check(&channel_and_github(BINARY, "2.0.0", None), &KEY, &notify, at(NOW + DAY));
 
 		let state = State::load(&notify.dir);
 		assert!(matches!(state.held, Some(Held::Disagree { .. })), "{:?}", state.held);

@@ -31,9 +31,9 @@ const COLLECTION_DIR: &str = "packs";
 /// The file of a registry cache entry that holds its items.
 const ITEMS_FILE: &str = "items.json";
 /// What a tarball's signature file adds to the tarball's name or URL path.
-pub(crate) const SIGNATURE_SUFFIX: &str = ".minisig";
+pub(crate) const SIGNATURE_SUFFIX: &str = ".sig";
 /// The largest signature file read beside a tarball.
-pub(crate) const MAX_SIGNATURE_SIZE: usize = 4096;
+pub(crate) const MAX_SIGNATURE_SIZE: usize = crate::signing::MAX_SIGNATURE_BYTES;
 /// The folder of a pack that `cuilo pack build` leaves out of its release tarball, beside the entries at its root
 /// whose names start with `.`.
 const BUILD_DIR: &str = "dist";
@@ -313,7 +313,7 @@ impl Resolver {
 				chosen.version, chosen.source
 			)));
 		}
-		let trust = self.trust.clone().listed(entry.name.as_str(), &entry.signer.key)?;
+		let trust = self.trust.clone().listed(entry.name.as_str(), &entry.signer)?;
 		let pack = self.clone().trust(trust).resolve(&chosen.source, Some(chosen.digest))?;
 		let manifest = pack.manifest();
 		if manifest.name != entry.name || manifest.version != chosen.version {
@@ -323,10 +323,10 @@ impl Resolver {
 				actual: format!("{} {}", manifest.name, manifest.version),
 			});
 		}
-		if pack.signer() != Some(entry.signer.key.as_str()) {
+		if pack.signer() != Some(entry.signer.as_str()) {
 			return Err(SourceError::Signature(format!(
 				"pack `{}` from `{}` is not signed by the key {} that its listing `{id}` pins",
-				manifest.name, chosen.source, entry.signer.id
+				manifest.name, chosen.source, entry.signer
 			)));
 		}
 		Ok(pack)
@@ -505,10 +505,10 @@ impl Resolver {
 		let listed = self.directory_index().ok().and_then(|index| {
 			index
 				.named(record.name.as_str())
-				.filter(|entry| entry.signer.key == key)
+				.filter(|entry| entry.signer == key)
 				.cloned()
 		});
-		match listed.map(|entry| self.trust.clone().listed(entry.name.as_str(), &entry.signer.key)) {
+		match listed.map(|entry| self.trust.clone().listed(entry.name.as_str(), &entry.signer)) {
 			Some(Ok(trust)) => self.clone().trust(trust),
 			_ => self.clone(),
 		}
@@ -1282,8 +1282,8 @@ impl Resolver {
 		)
 	}
 
-	/// The signature served beside the tarball at `url`, at the same URL with `.minisig` added to its path; none when
-	/// it cannot be downloaded or is not a minisign signature, so a host's error page counts as no signature.
+	/// The signature served beside the tarball at `url`, at the same URL with `.sig` added to its path; none when it
+	/// cannot be downloaded or is not a cuilo signature, so a host's error page counts as no signature.
 	fn signature_beside(&self, url: &str) -> Option<Vec<u8>> {
 		let split = url.find(['?', '#']).unwrap_or(url.len());
 		let url = format!("{}{SIGNATURE_SUFFIX}{}", &url[..split], &url[split..]);
@@ -1336,7 +1336,7 @@ fn is_tarball_file(path: &Path) -> bool {
 	[".tar.gz", ".tgz"].iter().any(|suffix| name.ends_with(suffix)) && path.is_file()
 }
 
-/// The pack in the tarball at `path`, signed by `pack.minisig` inside it or else by the signature file beside it.
+/// The pack in the tarball at `path`, signed by `pack.sig` inside it or else by the signature file beside it.
 fn load_tarball(path: &Path) -> Result<Pack, SourceError> {
 	let io = |source| PackError::Io {
 		path: path.to_path_buf(),
@@ -1370,10 +1370,10 @@ fn load_tarball(path: &Path) -> Result<Pack, SourceError> {
 	Ok(Pack::from_files(files)?)
 }
 
-/// `bytes` when they hold a minisign signature small enough to be one.
+/// `bytes` when they hold a cuilo signature.
 fn signature_text(bytes: Vec<u8>) -> Option<Vec<u8>> {
 	let text = std::str::from_utf8(&bytes).ok()?;
-	(bytes.len() <= MAX_SIGNATURE_SIZE && minisign_verify::Signature::decode(text).is_ok()).then_some(bytes)
+	crate::signing::Signature::parse(text).is_some().then_some(bytes)
 }
 
 /// Refuses `loaded`, the pack that the namespace source `spec` found through `target`, unless it has the version its
@@ -1603,7 +1603,7 @@ mod tests {
 			*fetch.asked.lock().unwrap(),
 			[
 				"https://example.com/ui-1.0.0.tar.gz",
-				"https://example.com/ui-1.0.0.tar.gz.minisig"
+				"https://example.com/ui-1.0.0.tar.gz.sig"
 			]
 		);
 	}
@@ -1645,7 +1645,7 @@ mod tests {
 	fn signing(require: bool) -> Trust {
 		Trust::new(&cuilo_core::workspace::SigningConfig {
 			require,
-			keys: BTreeMap::from([("acme".to_owned(), crate::signing::tests::TRUSTED_KEY.to_owned())]),
+			keys: BTreeMap::from([("acme".to_owned(), crate::signing::tests::TRUSTED_KEY.clone())]),
 			revoked: Vec::new(),
 			attestations: false,
 		})
@@ -1656,8 +1656,8 @@ mod tests {
 	fn a_signed_download_should_carry_its_signer() {
 		let mut files = pack_files("packs-1.0.0/", "x\n");
 		files.push((
-			"packs-1.0.0/pack.minisig".to_owned(),
-			crate::signing::tests::TRUSTED_SIG.to_owned(),
+			"packs-1.0.0/pack.sig".to_owned(),
+			crate::signing::tests::TRUSTED_SIG.clone(),
 		));
 		let dir = tempfile::tempdir().unwrap();
 
@@ -1666,7 +1666,7 @@ mod tests {
 			.resolve("gh:acme/packs@v1.0.0", None)
 			.unwrap();
 
-		assert_eq!(pack.signer(), Some(crate::signing::tests::TRUSTED_KEY));
+		assert_eq!(pack.signer(), Some(crate::signing::tests::TRUSTED_KEY.as_str()));
 	}
 
 	/// Serves each URL's own body, and HTTP 404 for the rest.
@@ -1691,7 +1691,7 @@ mod tests {
 		let mut served = BTreeMap::from([(UI_TARBALL.to_owned(), tarball(&borrowed))]);
 		if let Some(signature) = signature {
 			served.insert(
-				"https://example.com/r/ui-1.0.0.tar.gz.minisig?download=1".to_owned(),
+				"https://example.com/r/ui-1.0.0.tar.gz.sig?download=1".to_owned(),
 				signature.as_bytes().to_vec(),
 			);
 		}
@@ -1708,19 +1708,19 @@ mod tests {
 	#[test]
 	fn a_tarball_should_be_signed_by_the_signature_beside_it() {
 		let signed = uncached(
-			tarball_beside("x\n", Some(crate::signing::tests::TRUSTED_SIG)),
+			tarball_beside("x\n", Some(crate::signing::tests::TRUSTED_SIG.as_str())),
 			signing(true),
 		)
 		.resolve(UI_TARBALL, None)
 		.unwrap();
 		let tampered = uncached(
-			tarball_beside("tampered\n", Some(crate::signing::tests::TRUSTED_SIG)),
+			tarball_beside("tampered\n", Some(crate::signing::tests::TRUSTED_SIG.as_str())),
 			signing(false),
 		)
 		.resolve(UI_TARBALL, None)
 		.unwrap_err();
 
-		assert_eq!(signed.signer(), Some(crate::signing::tests::TRUSTED_KEY));
+		assert_eq!(signed.signer(), Some(crate::signing::tests::TRUSTED_KEY.as_str()));
 		assert!(tampered.to_string().contains("does not match its files"), "{tampered}");
 	}
 
@@ -1745,17 +1745,17 @@ mod tests {
 		std::fs::create_dir(dir.path().join("dist")).unwrap();
 		std::fs::write(dir.path().join("dist/ui-1.0.0.tar.gz"), tarball(&borrowed)).unwrap();
 		std::fs::write(
-			dir.path().join("dist/ui-1.0.0.tar.gz.minisig"),
-			crate::signing::tests::TRUSTED_SIG,
+			dir.path().join("dist/ui-1.0.0.tar.gz.sig"),
+			crate::signing::tests::TRUSTED_SIG.as_str(),
 		)
 		.unwrap();
 		let resolver = Resolver::new(dir.path()).cache(None).trust(signing(true));
 
 		let pack = resolver.resolve("./dist/ui-1.0.0.tar.gz", None).unwrap();
-		std::fs::write(dir.path().join("dist/ui-1.0.0.tar.gz.minisig"), "garbage").unwrap();
+		std::fs::write(dir.path().join("dist/ui-1.0.0.tar.gz.sig"), "garbage").unwrap();
 		let unsigned = resolver.resolve("./dist/ui-1.0.0.tar.gz", None).unwrap_err();
 
-		assert_eq!(pack.signer(), Some(crate::signing::tests::TRUSTED_KEY));
+		assert_eq!(pack.signer(), Some(crate::signing::tests::TRUSTED_KEY.as_str()));
 		assert_eq!(pack.source(), Some("path:./dist/ui-1.0.0.tar.gz"));
 		assert_eq!(pack.manifest().name.as_str(), "acme-ui");
 		assert!(unsigned.to_string().contains("is not signed"), "{unsigned}");
@@ -2551,7 +2551,7 @@ mod tests {
 			let assets = serde_json::json!({ "assets": [
 				{ "name": "acme-ui-1.0.0.tar.gz" },
 				{ "name": "acme-ui-1.0.0.tar.gz.sha256" },
-				{ "name": "acme-ui-1.0.0.tar.gz.minisig" }
+				{ "name": "acme-ui-1.0.0.tar.gz.sig" }
 			] });
 			let fetch = Routed::new(&[(api, assets.to_string().into_bytes()), (RELEASE, release_tarball())]);
 			let attesting = Attesting::from("acme/packs");
@@ -2564,7 +2564,7 @@ mod tests {
 			assert_eq!(pack.source(), Some("gh:acme/packs@v1.0.0"));
 			assert_eq!(
 				fetch.asked(),
-				[api.to_owned(), RELEASE.to_owned(), format!("{RELEASE}.minisig")]
+				[api.to_owned(), RELEASE.to_owned(), format!("{RELEASE}.sig")]
 			);
 			assert_eq!(attesting.seen()[0].0, "acme-ui-1.0.0.tar.gz");
 			assert_eq!(attesting.seen()[0].2, "v1.0.0");

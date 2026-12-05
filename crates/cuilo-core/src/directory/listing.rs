@@ -59,8 +59,8 @@ pub struct Listing {
 	pub license: String,
 	/// GitHub logins of the people who may change this listing without a review, e.g. `["acme-dev"]`; 1 to 10.
 	pub maintainers: Vec<String>,
-	/// The minisign public key that signs every version, e.g. `RWQ…`; the directory refuses a version without a
-	/// valid signature by it, and users' cuilo pins it. Changing it needs the maintainer's review.
+	/// The id of the key that signs every version, the 64 hex digits `cuilo pack keygen` prints; the directory refuses
+	/// a version without a valid signature by it, and users' cuilo pins it. Changing it needs the maintainer's review.
 	pub signer: String,
 	/// Where the versions are.
 	pub source: ListingSource,
@@ -72,7 +72,7 @@ pub struct Listing {
 #[serde(deny_unknown_fields)]
 pub struct ListingSource {
 	/// A GitHub repository, `owner/name`, whose version tags each have the release `cuilo pack publish` creates: the
-	/// tarball `<name>-<version>.tar.gz` and its `.minisig`. Set this or `tarballs`.
+	/// tarball `<name>-<version>.tar.gz` and its `.sig`. Set this or `tarballs`.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub github: Option<String>,
 	/// With `github`, the pack's folder in the repository, which sets its tags as `cuilo pack publish` names them:
@@ -80,7 +80,7 @@ pub struct ListingSource {
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub folder: Option<String>,
 	/// `https://` URLs of `.tar.gz` or `.tgz` files, one per version, each with its signature at the same URL plus
-	/// `.minisig`. Set this or `github`.
+	/// `.sig`. Set this or `github`.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub tarballs: Vec<String>,
 }
@@ -254,11 +254,8 @@ impl Listing {
 				return Err(format!("`maintainers` names `{maintainer}` twice"));
 			}
 		}
-		if !text::is_public_key(&self.signer) {
-			return Err(
-				"`signer` is not a minisign public key, the line that starts with `RW` in the `.pub` file `cuilo pack keygen` writes"
-					.to_owned(),
-			);
+		if !text::is_key_id(&self.signer) {
+			return Err("`signer` is not a key id, the 64 lowercase hex digits `cuilo pack keygen` prints".to_owned());
 		}
 		self.source.check()
 	}
@@ -351,11 +348,8 @@ impl ReviewedFile {
 		}
 		for (index, pack) in file.packs.iter().enumerate() {
 			pack.id.parse::<ListingId>().map_err(invalid)?;
-			if !text::is_public_key(&pack.signer) {
-				return Err(invalid(format!(
-					"`{}` has a `signer` that is not a minisign public key",
-					pack.id
-				)));
+			if !text::is_key_id(&pack.signer) {
+				return Err(invalid(format!("`{}` has a `signer` that is not a key id", pack.id)));
 			}
 			if file.packs[..index].iter().any(|other| other.id == pack.id) {
 				return Err(invalid(format!("`{}` is listed twice", pack.id)));
@@ -433,8 +427,8 @@ fn toml_message(text: &str, error: &toml::de::Error) -> String {
 pub(crate) mod tests {
 	use super::*;
 
-	pub(crate) const KEY: &str = "RWRoNVPtXUMWT93TXAEzSgMQZZO8ItvIHAOjovCmL8xjnEh0Jbz/QIcL";
-	pub(crate) const OTHER_KEY: &str = "RWRoNVPtXUMWT9wCGHLqD4K3gkD+SjXlwrRy/T5OvDi5hxeTdxJ/6HVN";
+	pub(crate) const KEY: &str = "4f16435ded533568bcd1c9a8e0f7d2b6a3c5e4f1029384756afbecd1203948a7";
+	pub(crate) const OTHER_KEY: &str = "9d3c2b1a0f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a392817061f2e";
 
 	/// A valid listing of `acme/acme-ui` from `acme/packs`, with `extra` lines added at the top.
 	pub(crate) fn listing_text(extra: &str) -> String {
@@ -471,7 +465,7 @@ pub(crate) mod tests {
 		let bad = listing_text("").replace("license = \"MIT\"", "license = \"the MIT one\"");
 		assert!(error(path, &bad).contains("is not an SPDX expression"));
 		let bad = listing_text("").replace(KEY, "RW0");
-		assert!(error(path, &bad).contains("`signer` is not a minisign public key"));
+		assert!(error(path, &bad).contains("`signer` is not a key id"));
 		let bad = listing_text("homepage = \"javascript:alert(1)\"\n");
 		assert!(error(path, &bad).contains("is not an `https://` URL"));
 		let both = format!("{}tarballs = [\"https://acme.dev/ui.tar.gz\"]\n", listing_text(""));

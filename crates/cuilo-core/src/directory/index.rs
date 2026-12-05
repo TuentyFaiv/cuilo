@@ -77,8 +77,8 @@ pub struct IndexedPack {
 	pub maintainers: Vec<String>,
 	/// The listing's source.
 	pub source: ListingSource,
-	/// The key that signed every version.
-	pub signer: Signer,
+	/// The id of the key that signed every version, from the listing.
+	pub signer: String,
 	/// What the newest version is for.
 	pub kinds: Vec<PackKind>,
 	/// The frameworks, or else languages, the newest version's variants are for, e.g. `["react", "svelte"]`.
@@ -97,16 +97,6 @@ pub struct IndexedPack {
 pub struct Described {
 	/// The text.
 	pub description: String,
-}
-
-/// The key that signs a pack.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Signer {
-	/// The minisign public key.
-	pub key: String,
-	/// Its key id, as minisign prints it.
-	pub id: String,
 }
 
 /// What a pack may do in a project.
@@ -312,10 +302,9 @@ impl Index {
 }
 
 impl IndexedPack {
-	/// The entry for `listing` at `tier`, signed by the key with id `key_id`, from its verified versions, each with
-	/// the tarball it loaded from; the newest gives the pieces. Refused when a version's strings could not go into
-	/// the index.
-	pub fn new(listing: &Listing, tier: Tier, key_id: &str, versions: &[(Pack, String)]) -> Result<Self, String> {
+	/// The entry for `listing` at `tier`, from its versions that the listing's key signed, each with the tarball it
+	/// loaded from; the newest gives the pieces. Refused when a version's strings could not go into the index.
+	pub fn new(listing: &Listing, tier: Tier, versions: &[(Pack, String)]) -> Result<Self, String> {
 		let mut versions: Vec<&(Pack, String)> = versions.iter().collect();
 		versions.sort_by(|(a, _), (b, _)| b.manifest().version.cmp(&a.manifest().version));
 		versions.dedup_by(|(a, _), (b, _)| a.manifest().version == b.manifest().version);
@@ -350,10 +339,7 @@ impl IndexedPack {
 			license: listing.license.clone(),
 			maintainers: listing.maintainers.clone(),
 			source: listing.source.clone(),
-			signer: Signer {
-				key: listing.signer.clone(),
-				id: key_id.to_owned(),
-			},
+			signer: listing.signer.clone(),
 			kinds: manifest.kinds.clone(),
 			stacks: stacks.into_iter().collect(),
 			permissions: IndexedPermissions {
@@ -409,8 +395,8 @@ impl IndexedPack {
 			return Err("`maintainers` must be GitHub logins".to_owned());
 		}
 		check_source(&self.source)?;
-		if !text::is_public_key(&self.signer.key) || !text::is_key_id(&self.signer.id) {
-			return Err("`signer` is not a minisign key with its id".to_owned());
+		if !text::is_key_id(&self.signer) {
+			return Err("`signer` is not a key id".to_owned());
 		}
 		for stack in &self.stacks {
 			text::token("a stack", stack, 64, is_fact_char)?;
@@ -654,8 +640,6 @@ mod tests {
 	use super::super::listing::tests::{KEY, listing_text};
 	use super::*;
 
-	const KEY_ID: &str = "4F16435DED533568";
-
 	fn pack(version: &str, description: &str) -> Pack {
 		let files = Files::from([
 			(
@@ -688,7 +672,7 @@ mod tests {
 			(pack("1.3.0-beta.1", "Next card."), url("1.3.0-beta.1")),
 		];
 
-		let entry = IndexedPack::new(&listing(), Tier::Signed, KEY_ID, &versions).unwrap();
+		let entry = IndexedPack::new(&listing(), Tier::Signed, &versions).unwrap();
 
 		let shown: Vec<String> = entry
 			.versions
@@ -709,27 +693,21 @@ mod tests {
 			entry.translations[&Locale::new("es-mx").unwrap()].description,
 			"Tarjetas."
 		);
-		assert_eq!(entry.signer.key, KEY);
+		assert_eq!(entry.signer, KEY);
 	}
 
 	#[test]
 	fn an_entry_should_refuse_a_version_whose_strings_could_carry_markup() {
 		let versions = [(pack("1.0.0", "<img src=x onerror=alert(1)>"), url("1.0.0"))];
 
-		let error = IndexedPack::new(&listing(), Tier::Signed, KEY_ID, &versions).unwrap_err();
+		let error = IndexedPack::new(&listing(), Tier::Signed, &versions).unwrap_err();
 
 		assert!(error.starts_with("piece `card`'s description has `<`"), "{error}");
 	}
 
 	#[test]
 	fn the_index_should_be_the_same_for_the_same_packs_whatever_their_order() {
-		let first = IndexedPack::new(
-			&listing(),
-			Tier::Reviewed,
-			KEY_ID,
-			&[(pack("1.0.0", "A card."), url("1.0.0"))],
-		)
-		.unwrap();
+		let first = IndexedPack::new(&listing(), Tier::Reviewed, &[(pack("1.0.0", "A card."), url("1.0.0"))]).unwrap();
 		let mut other_listing = listing();
 		other_listing.namespace = "beta".to_owned();
 		other_listing.name = Name::new("beta-ui").unwrap();
@@ -751,13 +729,7 @@ mod tests {
 
 	#[test]
 	fn parse_should_refuse_an_index_with_markup_a_listing_could_not_have_written() {
-		let entry = IndexedPack::new(
-			&listing(),
-			Tier::Signed,
-			KEY_ID,
-			&[(pack("1.0.0", "A card."), url("1.0.0"))],
-		)
-		.unwrap();
+		let entry = IndexedPack::new(&listing(), Tier::Signed, &[(pack("1.0.0", "A card."), url("1.0.0"))]).unwrap();
 		let index = Index::new("TuentyFaiv/cuilo-directory", None, vec![entry]);
 		let json = index.to_json();
 
@@ -796,13 +768,7 @@ mod tests {
 
 	#[test]
 	fn parse_should_refuse_source_paths_a_listing_could_not_have_written() {
-		let entry = IndexedPack::new(
-			&listing(),
-			Tier::Signed,
-			KEY_ID,
-			&[(pack("1.0.0", "A card."), url("1.0.0"))],
-		)
-		.unwrap();
+		let entry = IndexedPack::new(&listing(), Tier::Signed, &[(pack("1.0.0", "A card."), url("1.0.0"))]).unwrap();
 		let with = |github: &str, folder: Option<&str>| {
 			let mut entry = entry.clone();
 			entry.source.github = Some(github.to_owned());
