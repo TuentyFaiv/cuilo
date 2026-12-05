@@ -9,7 +9,7 @@ editUrl: false
 
 The user's own config, outside every project: `<config dir>/cuilo/config.toml`.
 
-Editors can complete and check this file with its JSON Schema, [`user-config.schema.json`](https://cuilo.dev/schemas/v2.0.0-alpha.2/user-config.schema.json). Point editors at it with a first line `#:schema https://cuilo.dev/schemas/v2.0.0-alpha.2/user-config.schema.json`, which Taplo (Even Better TOML) and Tombi read. Other versions are listed in [JSON Schemas](/reference/schemas/).
+Editors can complete and check this file with its JSON Schema, [`user-config.schema.json`](https://cuilo.dev/schemas/v2.0.0-beta.0/user-config.schema.json). Point editors at it with a first line `#:schema https://cuilo.dev/schemas/v2.0.0-beta.0/user-config.schema.json`, which Taplo (Even Better TOML) and Tombi read. Other versions are listed in [JSON Schemas](/reference/schemas/).
 
 ## Fields
 
@@ -84,7 +84,7 @@ and tarballs outside GitHub releases. Default `false`.
 
 **Type:** `map of string` · optional
 
-Trusted minisign public keys by name, e.g. `acme = "RWQ…"`.
+Trusted signing keys by name: their key ids, the 64 hex digits `cuilo pack keygen` prints, e.g. `acme = "4f16…"`.
 
 #### `signing.require`
 
@@ -98,7 +98,7 @@ Default: `false`.
 
 **Type:** `array of string` · optional
 
-Ids of keys whose signatures are refused even when valid, e.g. `"F7C5EF0A9B1D2E3C"`.
+Ids of keys whose signatures are refused even when valid, 64 hex digits each.
 
 ### `tools`
 

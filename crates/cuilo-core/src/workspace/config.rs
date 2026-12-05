@@ -180,10 +180,10 @@ pub struct SigningConfig {
 	/// Refuse packs without a valid signature from a trusted key.
 	#[serde(default)]
 	pub require: bool,
-	/// Trusted minisign public keys by name, e.g. `acme = "RWQ…"`.
+	/// Trusted signing keys by name: their key ids, the 64 hex digits `cuilo pack keygen` prints, e.g. `acme = "4f16…"`.
 	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
 	pub keys: BTreeMap<String, String>,
-	/// Ids of keys whose signatures are refused even when valid, e.g. `"F7C5EF0A9B1D2E3C"`.
+	/// Ids of keys whose signatures are refused even when valid, 64 hex digits each.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub revoked: Vec<String>,
 	/// Require a GitHub attestation from its repository for every pack but official ones, as `--require-attestation`

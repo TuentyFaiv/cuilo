@@ -1,4 +1,4 @@
-import type { DirectoryIndex, Signer, Tier } from "../directory/types.js";
+import type { DirectoryIndex, Tier } from "../directory/types.js";
 import type { NetworkOptions } from "../http.js";
 import type { AttestedRelease } from "./attestation.js";
 import type { Namespace } from "./namespace.js";
@@ -51,7 +51,7 @@ export interface ResolvedSource {
 	url: string;
 	/** For a GitHub repository, its archive through the GitHub API, which takes a token for private repositories. */
 	apiUrl?: string;
-	/** For a tarball, the signature cuilo reads beside it when it holds no `pack.minisig`. */
+	/** For a tarball, the signature cuilo reads beside it when it holds no `pack.sig`. */
 	signatureUrl?: string;
 	/** The folder of the archive the pack is in, from `gh:owner/repo/folder@tag`. */
 	folder?: string;
@@ -59,8 +59,9 @@ export interface ResolvedSource {
 	member?: string;
 	/** For a namespace written with `@*`, the tag chosen or asked for. */
 	tag?: string;
-	/** For a directory listing, what the directory pins: the pack must have this digest and be signed by this key. */
-	listing?: { id: string; tier: Tier; version: string; digest: string; signer: Signer };
+	/** For a directory listing, what the directory pins: the pack must have this digest and be signed by the key with
+	 * this id. */
+	listing?: { id: string; tier: Tier; version: string; digest: string; signer: string };
 	/** With the `attestation` option, the release tarball `url` is, which a GitHub attestation must name. */
 	attestation?: AttestedRelease;
 }
@@ -296,7 +297,7 @@ async function resolveListed(spec: ListedSpec, options: ResolveOptions): Promise
 
 /**
  * What `source` downloads, as cuilo resolves it: a GitHub repository to its archive, an HTTPS tarball to itself and
- * its `.minisig`, a registry item to its URL, `@namespace/pack` through the project config's `sources` (listing a
+ * its `.sig`, a registry item to its URL, `@namespace/pack` through the project config's `sources` (listing a
  * GitHub repository's tags for a namespace written with `@*`), and `<namespace>/<pack>` to the tarball, digest and key
  * the directory pins. Official packs, paths and `git:` sources resolve to an `UnresolvedSource` saying why. With
  * `attestation`, every source but an official pack resolves to a GitHub release tarball or throws. Throws a

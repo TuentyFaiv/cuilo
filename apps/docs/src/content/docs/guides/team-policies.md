@@ -17,7 +17,7 @@ schema_version = 1
 
 [packs]
 sources = ["official:", "@acme", "gh:acme/*"]
-signers = ["RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3"]
+signers = ["9e8ac644550e5835eb4e92c32ac31829b84c7181ceac788485c76b001b4fa364"]
 licenses = ["MIT", "Apache-2.0"]
 
 [permissions]
@@ -62,7 +62,7 @@ cuilo downloads nothing from a source the list leaves out. That holds for `cuilo
 
 ### Signers
 
-`packs.signers` lists minisign public keys. Every pack except the official ones must carry a valid signature by one of them. cuilo checks signatures by these keys even when your [user config](/reference/user-config/#signing) does not trust them, and still refuses revoked keys. See [Sign a pack](/packs/signing/).
+`packs.signers` lists key ids, the 64 hex digits `cuilo pack keygen` prints. Every pack except the official ones must carry a valid signature by one of them. cuilo checks signatures by these keys even when your [user config](/reference/user-config/#signing) does not trust them, and still refuses revoked keys. See [Sign a pack](/packs/signing/).
 
 ### Licenses
 
@@ -171,7 +171,7 @@ An entry is refused when nothing it allows can pass the org's rule:
 | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | `permissions.patches`, `.dependencies` or `.migrations` set to `true` | sets it to `false`                                                                                                       |
 | `packs.reviewed_only = false` or `packs.attestations = false`         | sets it to `true`                                                                                                        |
-| a key in `packs.signers`                                              | lists `packs.signers` without that key                                                                                   |
+| a key id in `packs.signers`                                           | lists `packs.signers` without that key id                                                                                |
 | a license in `packs.licenses`                                         | lists `packs.licenses` without that license and exception: `Apache-2.0` is not `Apache-2.0 WITH LLVM-exception`          |
 | a glob in `permissions.write`                                         | lists only globs that match none of its paths, such as `docs/**` under `["src/**"]`                                      |
 | a kind or source in `packs.sources`, such as `git:` or `gh:other/*`   | lists no entry that matches one of its sources and no namespace that points to one, such as `["official:", "gh:acme/*"]` |

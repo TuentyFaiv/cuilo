@@ -1,15 +1,16 @@
-# Minisign keys the cuilo project revokes. cuilo refuses every pack signed by one of them, even with a valid
+# Signing keys the cuilo project revokes. cuilo refuses every pack signed by one of them, even with a valid
 # signature. This file is built into cuilo, and `.github/workflows/revocations.yml` signs it with the release key and
 # publishes it at https://dl.cuilo.dev/revoked-keys.txt, which cuilo reads at most once a day.
 #
 # Format: `#` starts a comment. The first other line is `serial <N>`, a whole number above 0 without leading zeros:
 # raise N with every change of the keys, since cuilo refuses a list whose serial is lower than the one it has or the
 # one built into it, that revokes other keys under the same serial, or that leaves out a key either revokes. Every
-# other line is a key id as minisign prints it, 16 hex digits, optionally followed by a `#` comment.
+# other line is a key id as cuilo prints it, the SHA-256 of the public key in 64 hex digits, optionally followed by
+# a `#` comment.
 #
-# The signature's trusted comment is `cuilo revoked-keys <N> <YYYY-MM-DD>`, with the day it was signed in UTC.
+# The signature's comment is `cuilo revoked-keys <N> <YYYY-MM-DD>`, with the day it was signed in UTC.
 # Every release signs the list again, so under the same serial a later day is newer, and cuilo warns when the newest
 # list it has was signed more than 90 days ago. `cargo xtask revocation-comment crates/cuilo-packs/revoked-keys.txt`
-# reads this file as cuilo does. See "Revoke a signing key" in RELEASING.md.
+# reads this file as cuilo does.
 
 serial 1

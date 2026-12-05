@@ -107,6 +107,7 @@ impl Session {
 			PackCommand::Propose(args) => crate::author::propose(context, args, self.json, self.interactive),
 			PackCommand::New(_)
 			| PackCommand::Keygen(_)
+			| PackCommand::Sign(_)
 			| PackCommand::Build(_)
 			| PackCommand::Publish(_)
 			| PackCommand::Ci(_) => Ok(()),
@@ -229,12 +230,7 @@ fn requirements<'a>(pack: &'a Pack, required: &'a [Pack]) -> Vec<(&'a Name, &'a 
 fn verified(pack: &Pack) -> String {
 	let signed = pack.signer().map_or_else(
 		|| "not signed by a trusted key".to_owned(),
-		|key| {
-			format!(
-				"signed by key {}",
-				cuilo_packs::signer_id(key).unwrap_or_else(|| printable_line(key))
-			)
-		},
+		|key| format!("signed by key {}", printable_line(key)),
 	);
 	match pack.attested() {
 		Some(repository) => format!("{signed}, attested by {}", printable_line(repository)),
@@ -264,7 +260,7 @@ fn listed(pack: &IndexedPack) -> serde_json::Value {
 		"kinds": pack.kinds,
 		"stacks": pack.stacks,
 		"pieces": pack.pieces.iter().map(|piece| piece.name.as_str()).collect::<Vec<_>>(),
-		"signer": pack.signer.id,
+		"signer": pack.signer,
 		"add": add_command(pack),
 	})
 }

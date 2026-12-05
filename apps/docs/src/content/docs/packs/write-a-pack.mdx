@@ -16,7 +16,7 @@ A pack is a folder with a `pack.toml` and one folder per piece. Templates are wo
 <FileTree>
 - my-pack/
   - pack.toml name, version, permissions
-  - pack.minisig optional signature
+  - pack.sig optional signature
   - pieces/
     - card/
       - piece.toml inputs, variants, file rules, patches, steps
@@ -34,7 +34,7 @@ A pack is a folder with a `pack.toml` and one folder per piece. Templates are wo
 - Each folder in `pieces/` is a piece, and the `name` in its `piece.toml` must match the folder.
 - Pack, piece and variant names are 1 to 64 lowercase letters, digits and `-`, starting with a letter.
 - A pack may not contain symlinks. It holds at most 4096 files, 1 MiB per file and 64 MiB in all.
-- When cuilo loads a folder, it skips `.git` and `.DS_Store`. Every other file, except `pack.minisig`, counts toward the pack's SHA-256 digest.
+- When cuilo loads a folder, it skips `.git` and `.DS_Store`. Every other file, except `pack.sig`, counts toward the pack's SHA-256 digest.
 
 ## `pack.toml`
 

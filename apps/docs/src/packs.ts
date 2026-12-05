@@ -49,7 +49,8 @@ export interface Piece {
 export interface Listing {
 	homepage?: string;
 	maintainers: string[];
-	signer: { key: string; id: string };
+	/** The id of the key that signs every version. */
+	signer: string;
 	versions: { version: string; source: string; digest: string }[];
 	/** The directory commit the site read it at. */
 	commit?: string;

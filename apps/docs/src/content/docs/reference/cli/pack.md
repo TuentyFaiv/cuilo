@@ -23,7 +23,8 @@ Work with packs.
 | [`cuilo pack capture`](#cuilo-pack-capture) | Turn project files into a new piece of a local pack. |
 | [`cuilo pack propose`](#cuilo-pack-propose) | Turn your edits to a piece's generated files into a patch of the pack's templates, for its maintainers; with `--pr`, open it as a pull request on the pack's GitHub repository with `gh`, after showing it. |
 | [`cuilo pack new`](#cuilo-pack-new) | Create a pack folder with a sample piece, a README and the GitHub Actions workflow of `cuilo pack ci`. |
-| [`cuilo pack keygen`](#cuilo-pack-keygen) | Create a minisign key pair to sign packs; the secret key is encrypted with a password, read from `CUILO_KEY_PASSWORD` without a terminal. |
+| [`cuilo pack keygen`](#cuilo-pack-keygen) | Create an ML-DSA-87 key pair to sign packs; the secret key is encrypted with a password, read from `CUILO_KEY_PASSWORD` without a terminal. |
+| [`cuilo pack sign`](#cuilo-pack-sign) | Sign a pack folder in place as `pack.sig`, for loading from a git tag: it signs the pack as a `gh:` or `git:` source of the tag loads it, which leaves out the entries at its root whose names start with `.` and `dist`. |
 | [`cuilo pack build`](#cuilo-pack-build) | Check a pack and write a reproducible tarball, its SHA-256 and, with `--sign`, its signature. |
 | [`cuilo pack publish`](#cuilo-pack-publish) | Publish a built pack as a GitHub Release of its repository with `gh`, after showing what it will do. |
 | [`cuilo pack ci`](#cuilo-pack-ci) | Add the GitHub Actions workflow that builds, signs, attests and publishes the pack when you push its version tag, after showing it; it pins this version of cuilo. |
@@ -185,7 +186,7 @@ cuilo pack new [OPTIONS] <NAME>
 
 ## cuilo pack keygen
 
-Create a minisign key pair to sign packs; the secret key is encrypted with a password, read from `CUILO_KEY_PASSWORD` without a terminal.
+Create an ML-DSA-87 key pair to sign packs; the secret key is encrypted with a password, read from `CUILO_KEY_PASSWORD` without a terminal.
 
 ### Usage
 
@@ -199,6 +200,28 @@ cuilo pack keygen [OPTIONS]
 | --- | --- |
 | `--name <NAME>` | Name of the key files, `<NAME>.key` and `<NAME>.pub`. Default: `pack`. |
 | `--dir <DIR>` | Folder for the key files, outside every project and repository; default: `keys` in cuilo's config folder. |
+
+## cuilo pack sign
+
+Sign a pack folder in place as `pack.sig`, for loading from a git tag: it signs the pack as a `gh:` or `git:` source of the tag loads it, which leaves out the entries at its root whose names start with `.` and `dist`.
+
+### Usage
+
+```sh
+cuilo pack sign [OPTIONS] [PATH]
+```
+
+### Arguments
+
+| Argument | Description |
+| --- | --- |
+| `[PATH]` | The pack folder. Default: `.`. |
+
+### Options
+
+| Option | Description |
+| --- | --- |
+| `--key <KEY>` | The secret key: a file, or the name of a key `cuilo pack keygen` made. Default: `pack`. |
 
 ## cuilo pack build
 
@@ -220,7 +243,7 @@ cuilo pack build [OPTIONS] [PATH]
 
 | Option | Description |
 | --- | --- |
-| `--sign <KEY>` | Sign with this minisign secret key: a file, or the name of a key `cuilo pack keygen` made. |
+| `--sign <KEY>` | Sign with this secret key: a file, or the name of a key `cuilo pack keygen` made. |
 | `--out <DIR>` | Folder for the tarball and the files beside it; default: `dist` in the pack folder. |
 
 ## cuilo pack publish
@@ -246,7 +269,7 @@ cuilo pack publish [OPTIONS] [PATH]
 | `--out <DIR>` | Folder `cuilo pack build` wrote to; default: `dist` in the pack folder. |
 | `-y, --yes` | Publish without asking. |
 | `--list` | Also open a pull request that lists the pack in the community directory, from your fork of it, once the release is published. |
-| `--key <KEY>` | The public key the build is signed with: a `.pub` file, the name of a key `cuilo pack keygen` made, or the key itself; default: the key in cuilo's keys folder with the signature's key id. |
+| `--key <KEY>` | The key the build is signed with: its key id, a `.pub` file or the name of a key `cuilo pack keygen` made; default: the key in cuilo's keys folder with the signature's key id. |
 | `--tag <TAG>` | Publish the release of this tag, which exists already at the commit checked out and is the tag of the version in `pack.toml`, as the workflow of `cuilo pack ci` does; without it, the tag must be new. |
 
 ## cuilo pack ci

@@ -4,7 +4,7 @@ import { Icon } from "@astrojs/starlight/components";
 import "../styles/landing.css";
 
 import { localized, ui } from "../i18n/ui";
-import { cargoBinstall } from "../release";
+import { cargoInstall } from "../release";
 import LucideIcon from "./lucide-icon.astro";
 import restoreInstallTab from "./restore-install-tab.js?raw";
 
@@ -23,7 +23,7 @@ const install = [
 	{ tab: "pnpm", synced: "pnpm", command: "pnpm add --global @cuilo/cli" },
 	{ tab: "bun", synced: "Bun", command: "bun add --global @cuilo/cli" },
 	{ tab: "brew", synced: "Homebrew", command: "brew trust tuentyfaiv/tap/cuilo && brew install tuentyfaiv/tap/cuilo" },
-	{ tab: "cargo", synced: "Cargo", command: cargoBinstall },
+	{ tab: "cargo", synced: "Cargo", command: cargoInstall },
 ];
 ---
 

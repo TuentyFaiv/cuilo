@@ -172,8 +172,8 @@ describe("parsing sources", () => {
 	});
 
 	test("puts a tarball's signature beside it, before any query", () => {
-		expect(signatureUrl("https://x.dev/a.tgz")).toBe("https://x.dev/a.tgz.minisig");
-		expect(signatureUrl("https://x.dev/a.tgz?t=1#x")).toBe("https://x.dev/a.tgz.minisig?t=1#x");
+		expect(signatureUrl("https://x.dev/a.tgz")).toBe("https://x.dev/a.tgz.sig");
+		expect(signatureUrl("https://x.dev/a.tgz?t=1#x")).toBe("https://x.dev/a.tgz.sig?t=1#x");
 	});
 });
 
@@ -201,7 +201,7 @@ describe("resolveSource", () => {
 		});
 		expect(await resolveSource("https://acme.dev/ui-1.0.0.tgz")).toMatchObject({
 			kind: "tarball",
-			signatureUrl: "https://acme.dev/ui-1.0.0.tgz.minisig",
+			signatureUrl: "https://acme.dev/ui-1.0.0.tgz.sig",
 		});
 		expect(await resolveSource("registry:@acme/card", { config })).toMatchObject({
 			kind: "registry-item",
@@ -232,7 +232,7 @@ describe("resolveSource", () => {
 		expect(await resolveSource("@tarball/ui", { config })).toMatchObject({
 			kind: "tarball",
 			member: "ui",
-			signatureUrl: "https://acme.dev/packs-1.0.0.tar.gz.minisig",
+			signatureUrl: "https://acme.dev/packs-1.0.0.tar.gz.sig",
 		});
 		expect(await resolveSource("@tagged/core@v1.0.0", { config })).toMatchObject({
 			source: "@tagged/core@v1.0.0",
@@ -283,13 +283,13 @@ describe("resolveSource", () => {
 			source: "https://github.com/acme/packs/releases/download/v1.2.0/acme-ui-1.2.0.tar.gz",
 			kind: "tarball",
 			url: "https://github.com/acme/packs/releases/download/v1.2.0/acme-ui-1.2.0.tar.gz",
-			signatureUrl: "https://github.com/acme/packs/releases/download/v1.2.0/acme-ui-1.2.0.tar.gz.minisig",
+			signatureUrl: "https://github.com/acme/packs/releases/download/v1.2.0/acme-ui-1.2.0.tar.gz.sig",
 			listing: {
 				id: "acme/acme-ui",
 				tier: "reviewed",
 				version: "1.2.0",
 				digest: "sha256:78bc34d94a9b0207331fe92275cbfa9895eaf5d88425e6bb961af16ccc3a27e6",
-				signer: { key: "RWRoNVPtXUMWT93TXAEzSgMQZZO8ItvIHAOjovCmL8xjnEh0Jbz/QIcL", id: "4F16435DED533568" },
+				signer: "4f16435ded533568bcd1c9a8e0f7d2b6a3c5e4f1029384756afbecd1203948a7",
 			},
 		});
 		expect(await resolveSource("acme/acme-ui@v1.1.0", { index })).toMatchObject({ listing: { version: "1.1.0" } });
@@ -339,7 +339,7 @@ describe("resolveSource where attestations are required", () => {
 	};
 
 	test("resolves a `gh:` source to the one pack tarball of its tag's release, from the GitHub API", async () => {
-		const assets = ["acme-ui-1.2.0.tar.gz", "acme-ui-1.2.0.tar.gz.minisig", "notes.txt", "acme-ui-1.1.0.tar.gz"];
+		const assets = ["acme-ui-1.2.0.tar.gz", "acme-ui-1.2.0.tar.gz.sig", "notes.txt", "acme-ui-1.1.0.tar.gz"];
 		const { asked, resolved } = attested("gh:acme/packs@v1.2.0", {
 			[RELEASE_API]: { assets: assets.map((name) => ({ name })) },
 		});
@@ -349,7 +349,7 @@ describe("resolveSource where attestations are required", () => {
 			source: "gh:acme/packs@v1.2.0",
 			kind: "tarball",
 			url: `${DOWNLOAD}/v1.2.0/acme-ui-1.2.0.tar.gz`,
-			signatureUrl: `${DOWNLOAD}/v1.2.0/acme-ui-1.2.0.tar.gz.minisig`,
+			signatureUrl: `${DOWNLOAD}/v1.2.0/acme-ui-1.2.0.tar.gz.sig`,
 			attestation: { repository: "acme/packs", tag: "v1.2.0", file: "acme-ui-1.2.0.tar.gz" },
 		});
 		expect(asked).toEqual([RELEASE_API]);
@@ -470,7 +470,7 @@ describe("listing releases", () => {
 			version: "1.10.0",
 			tag: "cards/v1.10.0",
 			url: "https://github.com/acme/packs/releases/download/cards/v1.10.0/cards-1.10.0.tar.gz",
-			signatureUrl: "https://github.com/acme/packs/releases/download/cards/v1.10.0/cards-1.10.0.tar.gz.minisig",
+			signatureUrl: "https://github.com/acme/packs/releases/download/cards/v1.10.0/cards-1.10.0.tar.gz.sig",
 		});
 		expect(listingReleases({ name: "ui", source: { github: "acme/ui" } }, ["v1.0.0", "ui/v2.0.0"])).toHaveLength(1);
 		expect(

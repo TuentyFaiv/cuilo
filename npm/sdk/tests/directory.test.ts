@@ -122,7 +122,12 @@ describe("parseDirectoryIndex", () => {
 		expect(tampered('"stacks": ["react", "svelte"]', '"stacks": ["react", "<svelte"]')).toThrow("/packs/0/stacks/1");
 		expect(tampered('"id": "acme/acme-ui"', '"id": "acme/other"')).toThrow("`id` does not match");
 		expect(tampered('"version": "^4.1"', '"version": "^4.1 && curl"')).toThrow("has a character it cannot have");
-		expect(tampered('"4F16435DED533568"', '"4f16435ded533568"')).toThrow("`signer` is not a minisign key");
+		expect(
+			tampered(
+				'"4f16435ded533568bcd1c9a8e0f7d2b6a3c5e4f1029384756afbecd1203948a7"',
+				'"4F16435DED533568BCD1C9A8E0F7D2B6A3C5E4F1029384756AFBECD1203948A7"'
+			)
+		).toThrow("`signer` is not a key id");
 		expect(tampered('"license": "MIT"', '"license": "MIT and more"')).toThrow("is not an SPDX expression");
 		expect(tampered(`"commit": "${COMMIT}"`, '"commit": "main"')).toThrow("not a git commit id");
 	});

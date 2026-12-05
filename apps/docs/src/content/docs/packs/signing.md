@@ -1,57 +1,75 @@
 ---
 
 title: Sign a pack
-description: Sign packs with minisign, trust and revoke keys, require GitHub attestations, and see how cuilo.lock holds later versions to the same key and repository.
+description: Sign packs with post-quantum ML-DSA-87 keys, trust and revoke keys by their key id, require GitHub attestations, and see how cuilo.lock holds later versions to the same key and repository.
 ---
 
-A pack can carry a [minisign](https://jedisct1.github.io/minisign/) signature in `pack.minisig` at its root. The signature covers one line of text with the pack's name, version and digest, so it proves who published exactly these files. Official packs ship inside cuilo and need no signature.
+A pack can carry a signature in `pack.sig` at its root. cuilo signs with ML-DSA-87 (NIST FIPS 204), a post-quantum signature algorithm. The signature covers one line of text with the pack's name, version and digest, so it proves who published exactly these files. Official packs ship inside cuilo and need no signature.
 
-`cuilo pack keygen` and `cuilo pack build --sign` make the key and the signature for you, beside the tarball they build; see [Publish a pack](/packs/publish/). The steps below do the same by hand, for a pack you publish as a folder or a git tag.
+`cuilo pack keygen` and `cuilo pack build --sign` make the key and the signature for you, beside the tarball they build; see [Publish a pack](/packs/publish/). The steps below sign a pack you publish as a git tag, with `cuilo pack sign`.
 
 ## Sign a pack
 
-1. Create a key pair once, and keep the secret key out of the pack:
+1. Create a key pair once:
 
    ```sh
-   minisign -G -p acme.pub -s acme.key
+   cuilo pack keygen
    ```
 
-   The second line of `acme.pub` is the public key, e.g. `RWQ…`. Its first line names the key id, 16 hex digits.
+   It writes the secret key, `pack.key`, and the public key, `pack.pub`, into the `keys` folder of your cuilo config folder, never into a pack, and prints the key id, 64 hex digits. See [Make a signing key](/packs/publish/#make-a-signing-key).
 
-2. Get the pack's digest:
-
-   ```sh
-   cuilo pack add ./my-pack --json
-   ```
-
-   The output has a `digest` field, e.g. `"digest": "sha256:78bc34d94a9b0207331fe92275cbfa9895eaf5d88425e6bb961af16ccc3a27e6"`. It is the SHA-256 of every file in the pack except `pack.minisig`, so adding the signature does not change it.
-
-3. Write the message `cuilo pack <name> <version> <digest>`, ending with a newline, and sign it into the pack. Use your pack's name, version and full digest:
+2. Sign the pack, in the pack folder, then commit `pack.sig` and tag that commit:
 
    ```sh
-   printf 'cuilo pack acme-ui 0.1.1 %s\n' "sha256:78bc34d94a9b0207331fe92275cbfa9895eaf5d88425e6bb961af16ccc3a27e6" > message.txt
-   minisign -S -s acme.key -m message.txt -x my-pack/pack.minisig
-   ```
-
-4. Add the public key to `signing.keys` in your user config, as shown in [trust keys](#trust-keys), and load the pack again to check it:
-
-   ```sh
-   cuilo pack add ./my-pack
+   cuilo pack sign
    ```
 
    ```text
-   Loaded acme-ui 0.1.1 from path:./my-pack (signed by key 1C507A396C8260A0)
+   Signed acme-ui 0.1.1 with the key 9e8ac644550e5835eb4e92c32ac31829b84c7181ceac788485c76b001b4fa364
+     signature  pack.sig
+     digest     sha256:78bc34d94a9b0207331fe92275cbfa9895eaf5d88425e6bb961af16ccc3a27e6  (what cuilo.lock pins)
+
+   Commit `pack.sig` and tag that commit; a `gh:` or `git:` source of the tag loads it signed.
    ```
 
-Sign the same files you publish. The digest covers every file cuilo loads from the source, so sign from a clean checkout without build output or other untracked files in the pack folder. After you publish, `cuilo pack add <source>` should report your key.
+   It checks the pack as `cuilo pack build` does, and signs with the key `pack keygen` made; `--key` names another, by its file or name. The signature covers the line `cuilo pack <name> <version> <digest>`, not the files' bytes. The digest is the SHA-256 of every file in the folder except the entries at its root whose names start with `.`, such as `.github/` and `.gitignore`, the `dist` folder and `pack.sig`, which is what a `gh:` or `git:` source of the tag and the release tarball hold.
+
+3. Add the key id to `signing.keys` in your user config, as shown in [trust keys](#trust-keys), push the tag and load the pack from it to check it:
+
+   ```sh
+   cuilo pack add gh:acme/acme-ui@v0.1.1
+   ```
+
+   ```text
+   Loaded acme-ui 0.1.1 from gh:acme/acme-ui@v0.1.1 (signed by key 9e8ac644550e5835eb4e92c32ac31829b84c7181ceac788485c76b001b4fa364)
+   ```
+
+A folder on your machine loads with every file but `.git` and `.DS_Store`, so `pack.sig` matches it only when the folder holds nothing a tag leaves out, such as `.gitignore` or `dist`; `cuilo pack sign` names what it holds, and you can [try the tarball](/packs/publish/#try-the-tarball) instead.
+
+Sign the same files you publish: build from a clean checkout of the commit you tag, without untracked files in the pack folder. After you publish, `cuilo pack add <source>` should report your key.
 
 :::caution
-The message must end with a newline. cuilo also refuses legacy signatures made with `minisign -S -l`. Both fail with `the signature by key … does not match its files`.
+A signature names the pack's version and digest. After you change a file or the version, run `cuilo pack sign` again. An old signature fails with `the signature by key … does not match its files`.
 :::
 
 ## Signatures beside a tarball
 
-A `.tar.gz` or `.tgz` source can carry its signature in a file of its own, its name with `.minisig` added: `acme-ui-0.1.0.tar.gz.minisig` beside a tarball on your machine, or the tarball's URL with `.minisig` added to its path for an HTTPS tarball, which cuilo downloads with the same credentials. It signs the same line as `pack.minisig`, which wins when the archive has one. A file there that is not a minisign signature, such as a server's error page, counts as no signature. `cuilo pack build --sign` writes this file.
+A `.tar.gz` or `.tgz` source can carry its signature in a file of its own, its name with `.sig` added: `acme-ui-0.1.0.tar.gz.sig` beside a tarball on your machine, or the tarball's URL with `.sig` added to its path for an HTTPS tarball, which cuilo downloads with the same credentials. It signs the same line as `pack.sig`, which wins when the archive has one. A file there that is not a cuilo signature, such as a server's error page, counts as no signature. `cuilo pack build --sign` writes this file.
+
+## The signature file
+
+A signature file is four lines of text, about 9.7 KB:
+
+```text
+cuilo signature 1
+key ml-dsa-87:LlZKXBta27a814pq5Lwv15jIwxbJ…
+comment cuilo pack acme-ui 0.1.1 sha256:78bc34d94a9b0207331fe92275cbfa9895eaf5d88425e6bb961af16ccc3a27e6
+signature /lI6LMwnmd01z6BR+/DIoqzBVxsUoaUY…
+```
+
+- `key` is the public key that made the signature. cuilo computes its key id, checks that you trust that id and that it is not revoked, and only then checks the signature.
+- `comment` is one line that the signature covers too. For a pack it is `cuilo pack <name> <version> <digest>`, the digest that `cuilo.lock` pins, so a signature can't be moved to another pack, another version or other files.
+- `signature` is the ML-DSA-87 signature, in base64, of the first three lines, each with its line break, followed by the signed file. A pack's signature signs no file after them, since its comment holds the digest.
 
 ## Trust keys
 
@@ -59,73 +77,69 @@ Signatures are checked against keys in your [user config](/reference/user-config
 
 ```toml
 [signing]
-require = true                 # refuse unsigned packs and packs signed by keys you have not trusted
-keys = { acme = "RWQ…" }       # minisign public keys, by a name you choose
-revoked = ["1C3B7AE36BE79191"] # key ids refused even when the signature is valid
+require = true  # refuse unsigned packs and packs signed by keys you have not trusted
+keys = { acme = "9e8ac644550e5835eb4e92c32ac31829b84c7181ceac788485c76b001b4fa364" }  # key ids, by a name you choose
+revoked = ["0a9854e7098d4399d04e78a939b38ba1bc445457935a72fe57e054ad0cac1c7b"]  # key ids refused even when the signature is valid
+```
+
+You trust a key by its key id, never by its public key: the SHA-256 of the one line in its `.pub` file, without the line break, in 64 hex digits, as `cuilo pack keygen` and `cuilo pack build --sign` print it. Letter case does not matter. Each signature carries its public key, and cuilo computes the id from it. Anything else, such as a key or a 16-digit key id from cuilo 2.0.0-alpha.2 or earlier, is refused:
+
+```text
+error: `signing.keys.acme` is `1C507A396C8260A0`, not a key id: the 64 hex digits `cuilo pack keygen` prints
 ```
 
 What happens to a pack from any source other than cuilo itself:
 
 | The pack                                       | `require = false` (default) | `require = true` |
 | ---------------------------------------------- | --------------------------- | ---------------- |
-| Has no `pack.minisig`                          | Loads, unsigned             | Refused          |
+| Has no `pack.sig`                              | Loads, unsigned             | Refused          |
 | Is signed by a key not in `signing.keys`       | Loads, unsigned             | Refused          |
 | Is signed by a trusted key, and it matches     | Loads, signed               | Loads, signed    |
 | Is signed by a trusted key, and does not match | Refused                     | Refused          |
 | Is signed by a revoked key                     | Refused                     | Refused          |
-| Has a `pack.minisig` that is not a signature   | Refused                     | Refused          |
+| Has a `pack.sig` that is not a cuilo signature | Refused                     | Refused          |
 
 A pack from a [namespace written with `@*`](/packs/sources/#namespace) is refused in the first two rows even with `require = false`, because cuilo picks among that repository's tags.
 
-`cuilo pack add` says which case applies, e.g. `(signed by key 1C507A396C8260A0)` or `(not signed by a trusted key)`. The refusals read:
+`cuilo pack add` says which case applies, e.g. `(signed by key 9e8ac644550e5835eb4e92c32ac31829b84c7181ceac788485c76b001b4fa364)` or `(not signed by a trusted key)`. The refusals read:
 
 ```text
 error: pack `acme-ui` is not signed, and your user config requires signed packs
-error: pack `acme-ui`: signed by key 1C507A396C8260A0, which you have not trusted; add it to `signing.keys` in your user config
-error: pack `acme-ui`: the signature by key 1C507A396C8260A0 does not match its files
-error: pack `acme-ui`: signed by key 1C507A396C8260A0, which is revoked
+error: pack `acme-ui`: signed by key 9e8ac644550e5835eb4e92c32ac31829b84c7181ceac788485c76b001b4fa364, which you have not trusted; add it to `signing.keys` in your user config
+error: pack `acme-ui`: the signature by key 9e8ac644550e5835eb4e92c32ac31829b84c7181ceac788485c76b001b4fa364 does not match its files
+error: pack `acme-ui`: signed by key 9e8ac644550e5835eb4e92c32ac31829b84c7181ceac788485c76b001b4fa364, which is revoked
 ```
 
 ## What the lockfile records
 
-When you apply a plan from a signed pack, `cuilo.lock` records the whole public key that signed it, not only its key id:
+When you apply a plan from a signed pack, `cuilo.lock` records the key id of the key that signed it. A key id is the SHA-256 of the whole public key, so it names exactly one key:
 
 ```toml
 [[pack]]
 name = "acme-ui"
 version = "0.1.1"
-source = "path:./my-pack"
+source = "gh:acme/acme-ui@v0.1.1"
 digest = "sha256:78bc34d94a9b0207331fe92275cbfa9895eaf5d88425e6bb961af16ccc3a27e6"
-signer = "RWSgYIJsOXpQHOL1uk5LU0m+qUBC+rigrbwDQeehQZgEH6eReZqpmZ9w"
+signer = "9e8ac644550e5835eb4e92c32ac31829b84c7181ceac788485c76b001b4fa364"
 ```
 
 From then on, `cuilo add`, `cuilo adopt` and `cuilo update` accept that pack only when the same key signed it. A later version signed by another key is refused, even if you trust both keys, and so is a version without a trusted signature:
 
 ```text
-error: pack `acme-ui` was signed by the key RWSgYIJs…, but this version is signed by the key RWTv1kuB…
-error: pack `acme-ui` was signed by the key RWSgYIJs…, but this version is not signed by a trusted key
+error: pack `acme-ui` was signed by the key 9e8ac644…, but this version is signed by the key 82a7be40…
+error: pack `acme-ui` was signed by the key 9e8ac644…, but this version is not signed by a trusted key
 ```
 
 A pack pinned without a signer can move to a signed version. See the [lockfile reference](/reference/lockfile/).
 
-## Keys that share an id
-
-A signature names its key only by the 8-byte key id, and any key can carry any id. That is why the lockfile records the whole key. For the same reason, two trusted keys with one key id are a config error, and every command that opens a project stops with:
-
-```text
-error: `signing.keys.other` and `signing.keys.acme` are different keys with the same key id 4F16435DED533568; keep only the one you meant to trust
-```
-
-The same key under two names is fine.
-
 ## Revoke a key
 
-Add its key id, as minisign prints it, to `signing.revoked` in your user config. Letter case does not matter. cuilo then refuses every pack signed by that key, even when you trust it and the signature is valid.
+Add its key id to `signing.revoked` in your user config. Letter case does not matter. cuilo then refuses every pack signed by that key, even when you trust it and the signature is valid.
 
 cuilo also refuses every key the cuilo project revokes, from two lists:
 
 - **The built-in list.** Each build carries the list as it was when the build was made, and always applies it, offline too.
-- **The published list.** The first time a command loads a signed pack that is not official, cuilo downloads `https://dl.cuilo.dev/revoked-keys.txt` and its signature, `revoked-keys.txt.minisig`, at most once a day. It keeps the newest list that verifies in its cache folder, with when it downloaded it, and applies it as well.
+- **The published list.** The first time a command loads a signed pack that is not official, cuilo downloads `https://dl.cuilo.dev/revoked-keys.txt` and its signature, `revoked-keys.txt.sig`, at most once a day. It keeps the newest list that verifies in its cache folder, with when it downloaded it, and applies it as well.
 
 A downloaded list counts only when the cuilo release key, the key that signs every release's `SHA256SUMS`, signs it with the signed comment `cuilo revoked-keys <serial> <YYYY-MM-DD>`: its serial and the day it was signed, in UTC, written exactly so. Lists go by serial, then by that day. A downloaded list replaces cuilo's copy only when it is not older than the copy and still revokes every key the copy revokes. It must not go back from the built-in list either, so even with no copy, an older list is refused. So no one who can serve files in place of `dl.cuilo.dev`, or write to cuilo's cache folder, can take a revocation back with an older signed list. cuilo ignores any other download, keeps its copy and warns:
 
@@ -133,7 +147,7 @@ A downloaded list counts only when the cuilo release key, the key that signs eve
 warning: the list of revoked signing keys downloaded from https://dl.cuilo.dev/revoked-keys.txt does not verify with the cuilo release key (its signature does not match it), so cuilo ignored it and keeps checking packs against its copy, serial 3, downloaded 2 days ago, and the list built into it
 warning: the list of revoked signing keys downloaded from https://dl.cuilo.dev/revoked-keys.txt has serial 2, lower than serial 3 that cuilo already has, so cuilo ignored it: an older list could take back a revocation
 warning: the list of revoked signing keys downloaded from https://dl.cuilo.dev/revoked-keys.txt has serial 1, lower than serial 2 of the list built into cuilo, so cuilo ignored it: an older list could take back a revocation
-warning: the list of revoked signing keys downloaded from https://dl.cuilo.dev/revoked-keys.txt, serial 4, leaves out 1C3B7AE36BE79191 that serial 3 revokes, so cuilo ignored it: a revoked key stays revoked
+warning: the list of revoked signing keys downloaded from https://dl.cuilo.dev/revoked-keys.txt, serial 4, leaves out 0a9854e7098d4399d04e78a939b38ba1bc445457935a72fe57e054ad0cac1c7b that serial 3 revokes, so cuilo ignored it: a revoked key stays revoked
 warning: the list of revoked signing keys downloaded from https://dl.cuilo.dev/revoked-keys.txt, serial 3, was signed on 2026-11-01, before cuilo's copy of that serial, signed on 2026-11-28, so cuilo ignored it and keeps checking packs against its copy
 ```
 
@@ -159,14 +173,14 @@ warning: `/Users/you/Library/Caches/cuilo/revoked-keys-ffe33f07674b03d6.json` sa
 
 Two cuilo commands that refresh the list at the same time never put an older one back: each keeps the newer of its own and the one the other wrote. `cuilo mcp --read-only` reads only the cached copy. In `cuilo mcp` and `cuilo rpc`, these warnings come with the response as its `notes`, instead of on stderr, so the agent can tell you.
 
-[`CUILO_REVOCATIONS_URL` and `CUILO_REVOCATIONS_KEY`](/reference/environment/) add another list, such as a mirror's or your team's. cuilo downloads it and keeps it apart, beside the official one, which it still downloads: the other list can only add revoked keys, never remove the official list's. cuilo reads both from the environment it starts in, never from project files it reads. Whoever starts cuilo sets them, an agent's [MCP config](/agents/mcp/#the-servers-environment) included, and that config also chooses the command, so run only MCP servers you trust.
+[`CUILO_REVOCATIONS_URL` and `CUILO_REVOCATIONS_KEY`](/reference/environment/) add another list, such as a mirror's or your team's, signed by the key whose key id `CUILO_REVOCATIONS_KEY` holds, else by the cuilo release key. cuilo downloads it and keeps it apart, beside the official one, which it still downloads: the other list can only add revoked keys, never remove the official list's. cuilo reads both from the environment it starts in, never from project files it reads. Whoever starts cuilo sets them, an agent's [MCP config](/agents/mcp/#the-servers-environment) included, and that config also chooses the command, so run only MCP servers you trust.
 
-The list is plain text. `#` starts a comment, the first other line is `serial <N>`, a whole number above 0 without leading zeros, and every other line is a key id, 16 hex digits:
+The list is plain text. `#` starts a comment, the first other line is `serial <N>`, a whole number above 0 without leading zeros, and every other line is a key id, 64 hex digits:
 
 ```text
 # Keys the cuilo project revokes.
 serial 3
-1C3B7AE36BE79191 # leaked
+0a9854e7098d4399d04e78a939b38ba1bc445457935a72fe57e054ad0cac1c7b # leaked
 ```
 
 ## Require GitHub attestations

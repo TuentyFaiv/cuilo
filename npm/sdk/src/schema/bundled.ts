@@ -1,15 +1,15 @@
 import type { JsonSchemaObject } from "./validator.js";
 
-import config from "../../../../apps/docs/public/schemas/v2.0.0-alpha.2/config.schema.json" with { type: "json" };
-import directoryIndex from "../../../../apps/docs/public/schemas/v2.0.0-alpha.2/directory-index.schema.json" with {
+import config from "../../../../apps/docs/public/schemas/v2.0.0-beta.0/config.schema.json" with { type: "json" };
+import directoryIndex from "../../../../apps/docs/public/schemas/v2.0.0-beta.0/directory-index.schema.json" with {
 	type: "json",
 };
-import listing from "../../../../apps/docs/public/schemas/v2.0.0-alpha.2/listing.schema.json" with { type: "json" };
-import lock from "../../../../apps/docs/public/schemas/v2.0.0-alpha.2/lock.schema.json" with { type: "json" };
-import pack from "../../../../apps/docs/public/schemas/v2.0.0-alpha.2/pack.schema.json" with { type: "json" };
-import piece from "../../../../apps/docs/public/schemas/v2.0.0-alpha.2/piece.schema.json" with { type: "json" };
-import policy from "../../../../apps/docs/public/schemas/v2.0.0-alpha.2/policy.schema.json" with { type: "json" };
-import userConfig from "../../../../apps/docs/public/schemas/v2.0.0-alpha.2/user-config.schema.json" with {
+import listing from "../../../../apps/docs/public/schemas/v2.0.0-beta.0/listing.schema.json" with { type: "json" };
+import lock from "../../../../apps/docs/public/schemas/v2.0.0-beta.0/lock.schema.json" with { type: "json" };
+import pack from "../../../../apps/docs/public/schemas/v2.0.0-beta.0/pack.schema.json" with { type: "json" };
+import piece from "../../../../apps/docs/public/schemas/v2.0.0-beta.0/piece.schema.json" with { type: "json" };
+import policy from "../../../../apps/docs/public/schemas/v2.0.0-beta.0/policy.schema.json" with { type: "json" };
+import userConfig from "../../../../apps/docs/public/schemas/v2.0.0-beta.0/user-config.schema.json" with {
 	type: "json",
 };
 import { CUILO_VERSION, SCHEMAS_URL } from "../version.js";

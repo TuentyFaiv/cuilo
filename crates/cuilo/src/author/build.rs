@@ -1,5 +1,5 @@
 //! `pack build`: checks a pack folder, then writes a reproducible tarball, its SHA-256 and, with `--sign`, the
-//! minisign signature cuilo reads beside a tarball.
+//! ML-DSA-87 signature cuilo reads beside a tarball.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -13,7 +13,7 @@ use cuilo_core::policy;
 use cuilo_core::workspace::SigningConfig;
 use cuilo_core::{Pack, brand};
 use cuilo_packs::Trust;
-use minisign::{PublicKey, SecretKey};
+use cuilo_packs::signing::SigningKey;
 use serde_json::json;
 
 use super::keys::{self, Ask, PASSWORD_VAR};
@@ -25,9 +25,6 @@ use crate::{Exit, FAILED};
 
 /// The folder in the pack that `pack build` writes to by default.
 pub(super) const DIST: &str = "dist";
-
-/// The untrusted comment of a pack signature.
-const UNTRUSTED_COMMENT: &str = "signature from cuilo pack build";
 
 /// A checked pack and its tarball.
 pub(super) struct Built {
@@ -90,8 +87,8 @@ pub(super) fn command(args: &BuildArgs, root: &Path, talk: Talk) -> anyhow::Resu
 			let file = keys::secret_key_file(root, key)?;
 			let mut prompt = |question: &str| rpassword::prompt_password(question);
 			let ask: Ask<'_> = if talk.interactive { Some(&mut prompt) } else { None };
-			let (secret, public) = keys::open(&file, std::env::var(PASSWORD_VAR).ok(), ask)?;
-			Some((sign(&built, &secret, &public)?, public.to_base64()))
+			let key = keys::open(&file, std::env::var(PASSWORD_VAR).ok(), ask)?;
+			Some((sign(&built, &key)?, key.public().id()))
 		}
 		None => None,
 	};
@@ -109,7 +106,7 @@ pub(super) fn command(args: &BuildArgs, root: &Path, talk: Talk) -> anyhow::Resu
 }
 
 /// Checks the pack folder `dir` and builds its tarball, which leaves out the entries at the folder's root whose
-/// names start with `.`, its `dist` folder, `pack.minisig`, and `out` when inside it.
+/// names start with `.`, its `dist` folder, `pack.sig`, and `out` when inside it.
 pub(super) fn check(dir: &Path, out: &Path) -> anyhow::Result<Built> {
 	ensure!(
 		dir.join("pack.toml").is_file(),
@@ -279,24 +276,18 @@ fn resolved(path: &Path) -> PathBuf {
 		.collect()
 }
 
-/// The signature of `built` by `secret`, checked with cuilo's own verifier: it signs the line `cuilo pack <name>
-/// <version> <digest>`, which is also its trusted comment.
-pub(super) fn sign(built: &Built, secret: &SecretKey, public: &PublicKey) -> anyhow::Result<String> {
-	let message = built.pack.signed_message();
-	let signature = minisign::sign(
-		Some(public),
-		secret,
-		message.as_bytes(),
-		Some(message.trim_end()),
-		Some(UNTRUSTED_COMMENT),
-	)
-	.map_err(|error| anyhow!("could not sign: {error}"))?
-	.into_string();
-	verify(built, &signature, &public.to_base64())?;
+/// The signature of `built` by `key`, checked with cuilo's own verifier: it signs the comment `cuilo pack <name>
+/// <version> <digest>`.
+pub(super) fn sign(built: &Built, key: &SigningKey) -> anyhow::Result<String> {
+	let signature = key
+		.sign(&built.pack.signed_comment(), b"")
+		.map_err(|error| anyhow!("could not sign: {error}"))?
+		.to_text();
+	verify(built, &signature, &key.public().id())?;
 	Ok(signature)
 }
 
-/// Checks `signature` on `built` as `pack add` checks a tarball signed by the trusted key `key`.
+/// Checks `signature` on `built` as `pack add` checks a tarball signed by the trusted key with the id `key`.
 pub(super) fn verify(built: &Built, signature: &str, key: &str) -> anyhow::Result<()> {
 	let mut files = built.files.clone();
 	files.insert(SIGNATURE_FILE.to_owned(), signature.as_bytes().to_vec());
@@ -323,23 +314,23 @@ struct Written {
 	removed: Option<PathBuf>,
 }
 
-/// Writes the tarball, its `.sha256` and `signature` as its `.minisig` into `out`; without a signature, removes the
-/// `.minisig` an earlier build left.
+/// Writes the tarball, its `.sha256` and `signature` as its `.sig` into `out`; without a signature, removes the `.sig`
+/// an earlier build left.
 fn write(built: &Built, out: &Path, signature: Option<&str>) -> anyhow::Result<Written> {
 	fs::create_dir_all(out).with_context(|| format!("could not create `{}`", out.display()))?;
 	let tarball = out.join(&built.file_name);
 	let sha256 = out.join(format!("{}.sha256", built.file_name));
-	let minisig = out.join(format!("{}.minisig", built.file_name));
+	let signature_file = out.join(format!("{}.sig", built.file_name));
 	replace(&tarball, &built.tarball)?;
 	replace(&sha256, built.sha256_file().as_bytes())?;
 	let (signature, removed) = match signature {
 		Some(text) => {
-			replace(&minisig, text.as_bytes())?;
-			(Some(minisig), None)
+			replace(&signature_file, text.as_bytes())?;
+			(Some(signature_file), None)
 		}
-		None if minisig.exists() => {
-			fs::remove_file(&minisig).with_context(|| format!("could not remove `{}`", minisig.display()))?;
-			(None, Some(minisig))
+		None if signature_file.exists() => {
+			fs::remove_file(&signature_file).with_context(|| format!("could not remove `{}`", signature_file.display()))?;
+			(None, Some(signature_file))
 		}
 		None => (None, None),
 	};
@@ -383,10 +374,9 @@ fn random() -> u64 {
 	RandomState::new().build_hasher().finish()
 }
 
-/// Prints what was built, the key it was signed with, and the lines users need.
-fn report(root: &Path, talk: Talk, built: &Built, written: &Written, key: Option<&str>, source: Option<&str>) {
+/// Prints what was built, the id of the key it was signed with, and the lines users need.
+fn report(root: &Path, talk: Talk, built: &Built, written: &Written, key_id: Option<&str>, source: Option<&str>) {
 	let manifest = built.pack.manifest();
-	let key_id = key.and_then(cuilo_packs::signer_id);
 	if talk.json {
 		Output::json(&json!({
 			"name": manifest.name,
@@ -396,7 +386,6 @@ fn report(root: &Path, talk: Talk, built: &Built, written: &Written, key: Option
 			"digest": built.pack.digest(),
 			"signature": written.signature,
 			"key_id": key_id,
-			"public_key": key,
 			"source": source,
 		}));
 		return;
@@ -405,12 +394,11 @@ fn report(root: &Path, talk: Talk, built: &Built, written: &Written, key: Option
 	println!("  tarball    {}", shown(root, &written.tarball));
 	println!("  sha256     {}  ({})", built.sha256, shown(root, &written.sha256));
 	println!("  digest     {}  (what cuilo.lock pins)", built.pack.digest());
-	match (&written.signature, key, &key_id) {
-		(Some(file), Some(key), Some(id)) => {
+	match (&written.signature, key_id) {
+		(Some(file), Some(id)) => {
 			println!("  signature  {}  (key {id})", shown(root, file));
-			println!("\nPublic key: {key}");
 			println!(
-				"Users trust it by adding it to their user config:\n  [signing.keys]\n  {} = \"{key}\"",
+				"\nUsers trust the key by adding its id to their user config:\n  [signing.keys]\n  {} = \"{id}\"",
 				manifest.name
 			);
 		}
@@ -475,7 +463,7 @@ mod tests {
 			&[
 				(".gitignore", "/dist/\n"),
 				(".github/workflows/build.yml", "on: push\n"),
-				("pack.minisig", "old"),
+				("pack.sig", "old"),
 				("dist/acme-ui-0.9.0.tar.gz", "old"),
 				("build/acme-ui-1.0.0.tar.gz", "old"),
 				("README.md", "# acme-ui\n"),
@@ -690,15 +678,16 @@ mod tests {
 		let dir = folder(PACK, &[]);
 		let keys = tempfile::tempdir().unwrap();
 		let created = keys::create(&keys.path().join("keys"), "pack", Some("pw".to_owned()), None).unwrap();
-		let (secret, public) = keys::open(&created.secret, Some("pw".to_owned()), None).unwrap();
+		let key = keys::open(&created.secret, Some("pw".to_owned()), None).unwrap();
 		let built = check(dir.path(), &dir.path().join(DIST)).unwrap();
 
-		let signature = sign(&built, &secret, &public).unwrap();
-		let boxed = minisign::SignatureBox::from_string(&signature).unwrap();
+		let signature = sign(&built, &key).unwrap();
+		let parsed = cuilo_packs::signing::Signature::parse(&signature).unwrap();
 		let other = keys::create(&keys.path().join("other"), "pack", Some("pw".to_owned()), None).unwrap();
 
-		assert_eq!(boxed.trusted_comment().unwrap(), built.pack.signed_message().trim_end());
-		assert!(verify(&built, &signature, &public.to_base64()).is_ok());
-		assert!(verify(&built, &signature, &other.public.to_base64()).is_err());
+		assert_eq!(parsed.comment(), built.pack.signed_comment());
+		assert_eq!(parsed.key_id(), created.public.id());
+		assert!(verify(&built, &signature, &created.public.id()).is_ok());
+		assert!(verify(&built, &signature, &other.public.id()).is_err());
 	}
 }

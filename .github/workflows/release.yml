@@ -146,24 +146,30 @@ jobs:
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/cuilo-*
+      - name: Install pinned toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
       - name: Sign SHA256SUMS, the binaries and the install scripts
         env:
-          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          CUILO_RELEASE_KEY: ${{ secrets.CUILO_RELEASE_KEY }}
+          CUILO_KEY_PASSWORD: ${{ secrets.CUILO_RELEASE_KEY_PASSWORD }}
           VERSION: ${{ needs.check.outputs.version }}
         run: |
-          sudo apt-get update && sudo apt-get install --yes minisign
           key="$RUNNER_TEMP/release.key"
           trap 'rm -f "$key"' EXIT
-          (umask 077 && printf '%s\n' "$MINISIGN_SECRET_KEY" > "$key")
-          public="$(cat crates/cuilo/release-key.pub)"
+          (umask 077 && printf '%s\n' "$CUILO_RELEASE_KEY" > "$key")
+          unset CUILO_RELEASE_KEY
+          public="$PWD/crates/cuilo/release-key.pub"
+          # ML-DSA-87, signed and checked with cuilo's own code. The comment binds each signature to its version and
+          # file name.
+          sign() {
+            cargo xtask sign "$key" "$1" "$2"
+            [ "$(cargo xtask verify-signature "$public" "$1" "$2")" = "$2" ]
+          }
           cd dist
-          minisign -S -s "$key" -m SHA256SUMS -t "cuilo $VERSION"
-          [ "$(minisign -V -Q -P "$public" -m SHA256SUMS)" = "cuilo $VERSION" ]
-          # The trusted comment binds each signature to its version and file name.
+          sign SHA256SUMS "cuilo $VERSION"
           cp ../install/install.sh ../install/install.ps1 .
           for file in cuilo-* install.sh install.ps1; do
-            minisign -S -s "$key" -m "$file" -t "cuilo $VERSION $file"
-            [ "$(minisign -V -Q -P "$public" -m "$file")" = "cuilo $VERSION $file" ]
+            sign "$file" "cuilo $VERSION $file"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -195,6 +201,7 @@ jobs:
   cloudflare:
     name: Cloudflare R2
     needs: [check, release]
+    # Ubuntu 26.04, whose OpenSSL 3.5 the install script checks the ML-DSA-87 signature with.
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -243,13 +250,13 @@ jobs:
           immutable="public, max-age=31536000, immutable"
           for file in dist/cuilo-*; do
             case "$file" in
-              *.minisig) type="$text" ;;
+              *.sig) type="$text" ;;
               *) type="application/octet-stream" ;;
             esac
             put_once "v$VERSION/${file#dist/}" "$file" "$type" "$immutable"
           done
-          scripts="install.sh install.sh.minisig install.ps1 install.ps1.minisig"
-          for file in $scripts SHA256SUMS.minisig SHA256SUMS; do
+          scripts="install.sh install.sh.sig install.ps1 install.ps1.sig"
+          for file in $scripts SHA256SUMS.sig SHA256SUMS; do
             put_once "v$VERSION/$file" "dist/$file" "$text" "$immutable"
           done
 
@@ -268,13 +275,12 @@ jobs:
         env:
           VERSION: ${{ needs.check.outputs.version }}
         run: |
-          sudo apt-get update && sudo apt-get install --yes minisign
           url="$(cargo xtask download-url)"
           curl --proto '=https' --tlsv1.2 -fsS "$url/v$VERSION/SHA256SUMS" -o "$RUNNER_TEMP/served"
           cmp "$RUNNER_TEMP/served" dist/SHA256SUMS
           curl --proto '=https' --tlsv1.2 -fsS "$url/install.sh" -o "$RUNNER_TEMP/install.sh"
-          curl --proto '=https' --tlsv1.2 -fsS "$url/install.sh.minisig" -o "$RUNNER_TEMP/install.sh.minisig"
-          minisign -V -P "$(cat crates/cuilo/release-key.pub)" -m "$RUNNER_TEMP/install.sh"
+          curl --proto '=https' --tlsv1.2 -fsS "$url/install.sh.sig" -o "$RUNNER_TEMP/install.sh.sig"
+          cargo xtask verify-signature crates/cuilo/release-key.pub "$RUNNER_TEMP/install.sh"
           CUILO_REQUIRE_SIGNATURE=1 CUILO_INSTALL="$RUNNER_TEMP/try" sh "$RUNNER_TEMP/install.sh" "$VERSION"
 
   revocations:
@@ -286,7 +292,8 @@ jobs:
     uses: ./.github/workflows/revocations.yml # zizmor: ignore[self-repository] actionlint can't parse `$/` yet
     # A reusable workflow gets the `release` environment's secrets only when they are passed; otherwise they are empty.
     secrets:
-      MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+      CUILO_RELEASE_KEY: ${{ secrets.CUILO_RELEASE_KEY }}
+      CUILO_RELEASE_KEY_PASSWORD: ${{ secrets.CUILO_RELEASE_KEY_PASSWORD }}
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}

@@ -15,9 +15,9 @@ cuilo pack list
 ```
 
 ```text
-backend 0.2.0  official:backend
+backend 0.3.0  official:backend
   database, error, middleware, resource
-ui 0.2.0  official:ui
+ui 0.3.0  official:ui
   atom, molecule, organism
 ```
 
@@ -54,7 +54,7 @@ cuilo pack show backend
 ```
 
 ```text
-backend 0.2.0
+backend 0.3.0
 Layered backend pieces: REST resources, problem-details errors, middleware and database connections for Axum, Hono, Express, FastAPI, chi and Echo.
 
 backend/database  The database connection the `resource` repositories use, read from `DATABASE_URL`: an sqlx pool, a Drizzle or Prisma client, SQLAlchemy sessions or a GORM connection.

@@ -291,8 +291,8 @@
           "type": "array"
         },
         "signer": {
-          "$ref": "#/$defs/Signer",
-          "description": "The key that signed every version."
+          "description": "The id of the key that signed every version, from the listing.",
+          "type": "string"
         },
         "source": {
           "$ref": "#/$defs/ListingSource",
@@ -496,14 +496,14 @@
           ]
         },
         "github": {
-          "description": "A GitHub repository, `owner/name`, whose version tags each have the release `cuilo pack publish` creates: the\ntarball `<name>-<version>.tar.gz` and its `.minisig`. Set this or `tarballs`.",
+          "description": "A GitHub repository, `owner/name`, whose version tags each have the release `cuilo pack publish` creates: the\ntarball `<name>-<version>.tar.gz` and its `.sig`. Set this or `tarballs`.",
           "type": [
             "string",
             "null"
           ]
         },
         "tarballs": {
-          "description": "`https://` URLs of `.tar.gz` or `.tgz` files, one per version, each with its signature at the same URL plus\n`.minisig`. Set this or `github`.",
+          "description": "`https://` URLs of `.tar.gz` or `.tgz` files, one per version, each with its signature at the same URL plus\n`.sig`. Set this or `github`.",
           "items": {
             "type": "string"
           },
@@ -564,25 +564,6 @@
     "SemVer": {
       "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-((?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$",
       "type": "string"
-    },
-    "Signer": {
-      "additionalProperties": false,
-      "description": "The key that signs a pack.",
-      "properties": {
-        "id": {
-          "description": "Its key id, as minisign prints it.",
-          "type": "string"
-        },
-        "key": {
-          "description": "The minisign public key.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "key",
-        "id"
-      ],
-      "type": "object"
     },
     "Tier": {
       "description": "How far the directory vouches for a pack, lowest first.",

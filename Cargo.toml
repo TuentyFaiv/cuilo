@@ -5,7 +5,7 @@ members = ["crates/*"]
 default-members = ["crates/cuilo", "crates/cuilo-core", "crates/cuilo-mcp", "crates/cuilo-packs", "crates/cuilo-rpc"]
 
 [workspace.package]
-version = "2.0.0-alpha.2"
+version = "2.0.0-beta.0"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
@@ -14,10 +14,10 @@ repository = "https://github.com/TuentyFaiv/cuilo"
 homepage = "https://cuilo.dev"
 
 [workspace.dependencies]
-cuilo-core = { path = "crates/cuilo-core", version = "=2.0.0-alpha.2" }
-cuilo-packs = { path = "crates/cuilo-packs", version = "=2.0.0-alpha.2" }
-cuilo-mcp = { path = "crates/cuilo-mcp", version = "=2.0.0-alpha.2" }
-cuilo-rpc = { path = "crates/cuilo-rpc", version = "=2.0.0-alpha.2" }
+cuilo-core = { path = "crates/cuilo-core", version = "=2.0.0-beta.0" }
+cuilo-packs = { path = "crates/cuilo-packs", version = "=2.0.0-beta.0" }
+cuilo-mcp = { path = "crates/cuilo-mcp", version = "=2.0.0-beta.0" }
+cuilo-rpc = { path = "crates/cuilo-rpc", version = "=2.0.0-beta.0" }
 
 anyhow = "1.0.104"
 clap = { version = "4.6.7", features = ["derive"] }
@@ -34,11 +34,12 @@ spdx = "0.13.4"
 tar = { version = "0.4.46", default-features = false }
 thiserror = "2.0.21"
 toml = "1.2.1"
-rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 rustls-native-certs = "0.8.5"
-minisign-verify = "0.3.0"
-# Pack authors' keys and signatures (`cuilo pack keygen`, `pack build --sign`); minisign-verify only verifies.
-minisign = "0.10.0"
+# ML-DSA-87 signatures and the post-quantum key exchange rustls uses (X25519MLKEM768).
+aws-lc-rs = { version = "1.19.0", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+# Derives the key that encrypts a secret signing key from its password.
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc"] }
 rpassword = "7.5.5"
 ureq ={ version = "3.5.1", default-features = false, features = ["rustls-no-provider"] }
 
@@ -60,6 +61,13 @@ expect_used = "deny"
 panic = "deny"
 todo = "deny"
 dbg_macro = "deny"
+
+# Opening a secret key takes seconds unoptimized, which debug builds and tests would wait for on every signature.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
 
 # Release binaries, built by the release workflow with `--profile dist`.
 [profile.dist]

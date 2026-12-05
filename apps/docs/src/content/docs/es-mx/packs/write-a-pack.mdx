@@ -16,7 +16,7 @@ Un pack es una carpeta con un `pack.toml` y una carpeta por cada pieza. Las plan
 <FileTree>
 - my-pack/
   - pack.toml nombre, versión, permisos
-  - pack.minisig firma opcional
+  - pack.sig firma opcional
   - pieces/
     - card/
       - piece.toml entradas, variantes, reglas de archivos, parches, pasos
@@ -34,7 +34,7 @@ Un pack es una carpeta con un `pack.toml` y una carpeta por cada pieza. Las plan
 - Cada carpeta dentro de `pieces/` es una pieza, y el `name` de su `piece.toml` tiene que coincidir con el nombre de la carpeta.
 - Los nombres de packs, piezas y variantes tienen de 1 a 64 caracteres entre letras minúsculas, dígitos y `-`, y empiezan con una letra.
 - Un pack no puede tener enlaces simbólicos. Tiene como máximo 4096 archivos, 1 MiB por archivo y 64 MiB en total.
-- Cuando cuilo carga una carpeta, omite `.git` y `.DS_Store`. Todos los demás archivos, excepto `pack.minisig`, cuentan para el digest SHA-256 del pack.
+- Cuando cuilo carga una carpeta, omite `.git` y `.DS_Store`. Todos los demás archivos, excepto `pack.sig`, cuentan para el digest SHA-256 del pack.
 
 ## `pack.toml`
 

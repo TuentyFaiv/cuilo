@@ -4,6 +4,20 @@ title: Changelog
 description: What is new in each cuilo version, starting with 2.0.0-alpha.0, the rewrite that replaces tfverse.
 ---
 
+## 2.0.0-beta.0 (2026-12-05)
+
+- cuilo 2 is in beta. Until 2.0.0, formats and commands can still change, and each breaking change is listed here with what to do.
+- The official packs `ui` and `backend` are 0.3.0. From now on, an official pack whose files change gets a new version. Pieces you add come from 0.3.0, and pieces already in a project keep the version they were generated with until `cuilo update ui` or `cuilo update backend` moves them, merging your edits. See [Run an update](/guides/updates/#run-an-update).
+- Every signature is post-quantum: cuilo signs and checks packs, releases and the revocation list with ML-DSA-87 (NIST FIPS 204) instead of minisign. A signature is the signed file with `.sig` added, such as `acme-ui-1.2.0.tar.gz.sig` and `pack.sig`, and carries its public key. Keys go by their key id, the SHA-256 of the public key in 64 hex digits, so `signing.keys`, `signing.revoked`, `packs.signers`, a listing's `signer`, `CUILO_REVOCATIONS_KEY` and the `signer` cuilo.lock records hold key ids. minisign keys and signatures are refused. What to do:
+  - In your user config and team policies, replace each minisign key with the key id its author publishes for the new key.
+  - If you author packs, make a new key with `cuilo pack keygen`, sign again with `cuilo pack build --sign`, and publish the key id. In CI, replace the secret `CUILO_PACK_KEY` with the new key file, set the repository variable `CUILO_KEY_ID` to its id in place of `CUILO_PUBLIC_KEY`, and run `cuilo pack ci --force` to update the workflow. See [Sign a pack](/packs/signing/).
+  - If cuilo says a pack "was signed by the key RW…", the project's cuilo.lock pins a minisign key: delete that pack's `signer` line from cuilo.lock, and cuilo records the new key id the next time it loads the pack.
+- Installs from 2.0.0-alpha.0 to 2.0.0-alpha.2 can't check the new release signatures, so `cuilo upgrade` and automatic updates stop there. Reinstall with the install script, npm, Homebrew or `cargo install`. See [Install](/install/).
+- The install scripts check the binary's ML-DSA-87 signature with OpenSSL 3.5 or later instead of minisign: `CUILO_OPENSSL` names one, and without one they check SHA-256 only, or refuse with `CUILO_REQUIRE_SIGNATURE=1`. See [What each channel checks](/install/#what-each-channel-checks).
+- `cuilo pack sign` signs a pack folder in place as `pack.sig`, for a pack you publish as a git tag: it checks the pack as `cuilo pack build` does and signs the files a `gh:` or `git:` source of the tag holds, and says which entries the folder loaded by its path would hold besides. See [Sign a pack](/packs/signing/#sign-a-pack).
+- `cargo binstall cuilo` stops with an error: it can check only minisign signatures, so cuilo's crate turns all of its strategies off. Install with `cargo install cuilo --locked`, and `cuilo upgrade` runs that for a Cargo install.
+- HTTPS downloads prefer the post-quantum key exchange X25519MLKEM768, which cuilo.dev, dl.cuilo.dev and GitHub's release downloads use; other hosts get X25519 as before.
+
 ## 2.0.0-alpha.2 (2026-11-30)
 
 - `--install` runs package managers only in a project you trust, since they can run the project's own code. In a terminal, cuilo asks once; with `--no-input` or `--json`, it changes nothing until you run `cuilo trust`. See [Choose without a prompt](/guides/dependencies/#choose-without-a-prompt).

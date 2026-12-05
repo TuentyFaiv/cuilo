@@ -22,17 +22,18 @@ env:
   # of @repository@ and is never replaced; it changes only with CUILO_VERSION.
   INSTALL_SH_SHA256: "@install_sh_sha256@"
   CUILO_UPDATES: "off"
+  # The install script checks cuilo's ML-DSA-87 signature with OpenSSL 3.5 or later, which ubuntu-26.04 has.
 
 jobs:
   build:
     name: Build and sign
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     environment: release
     permissions:
       contents: read # to check out the tagged commit
     outputs:
-      public-key: ${{ steps.build.outputs.public-key }}
+      key-id: ${{ steps.build.outputs.key-id }}
       tarball: ${{ steps.build.outputs.tarball }}
     steps:
       - name: Check out the tagged commit
@@ -44,8 +45,6 @@ jobs:
       - name: Install cuilo, checking the install script's SHA-256 and the binary's signature
         run: |
           set -eu
-          sudo apt-get update -qq
-          sudo apt-get install --yes --no-install-recommends minisign > /dev/null
           curl --proto '=https' --tlsv1.2 --fail --silent --show-error --output "$RUNNER_TEMP/install.sh" \
             "$CUILO_DOWNLOAD_URL/v$CUILO_VERSION/install.sh"
           echo "$INSTALL_SH_SHA256  $RUNNER_TEMP/install.sh" | sha256sum --check --strict
@@ -56,7 +55,7 @@ jobs:
         env:
           CUILO_PACK_KEY: ${{ secrets.CUILO_PACK_KEY }}
           CUILO_KEY_PASSWORD: ${{ secrets.CUILO_KEY_PASSWORD }}
-          CUILO_PUBLIC_KEY: ${{ vars.CUILO_PUBLIC_KEY }}
+          CUILO_KEY_ID: ${{ vars.CUILO_KEY_ID }}
         run: |
           set -eu
           if [ -z "$CUILO_PACK_KEY" ] || [ -z "$CUILO_KEY_PASSWORD" ]; then
@@ -73,16 +72,16 @@ jobs:
             echo "::error::The tag $GITHUB_REF_NAME is not the tag of version $version in pack.toml, ${TAG_PREFIX}v$version"
             exit 1
           fi
-          public_key="$(jq -r .public_key "$RUNNER_TEMP/build.json")"
-          if [ -z "$CUILO_PUBLIC_KEY" ]; then
-            echo "::notice::Set the repository variable CUILO_PUBLIC_KEY to your public key, so a release signed with another key stops here: @docs_url@/packs/publish/#pin-your-public-key"
-          elif [ "$public_key" != "$CUILO_PUBLIC_KEY" ]; then
-            echo "::error::The pack is signed with the key $public_key, which is not the repository variable CUILO_PUBLIC_KEY; check the secret CUILO_PACK_KEY"
+          key_id="$(jq -r .key_id "$RUNNER_TEMP/build.json")"
+          if [ -z "$CUILO_KEY_ID" ]; then
+            echo "::notice::Set the repository variable CUILO_KEY_ID to your key id, so a release signed with another key stops here: @docs_url@/packs/publish/#pin-your-key-id"
+          elif [ "$key_id" != "$(printf '%s' "$CUILO_KEY_ID" | tr 'A-F' 'a-f')" ]; then
+            echo "::error::The pack is signed with the key $key_id, which is not the repository variable CUILO_KEY_ID; check the secret CUILO_PACK_KEY"
             exit 1
           fi
           tarball="$(jq -r .tarball "$RUNNER_TEMP/build.json")"
           {
-            echo "public-key=$public_key"
+            echo "key-id=$key_id"
             echo "tarball=${tarball##*/}"
             echo "tarball-path=$tarball"
           } >> "$GITHUB_OUTPUT"
@@ -94,14 +93,14 @@ jobs:
           path: |
             ${{ steps.build.outputs.tarball-path }}
             ${{ steps.build.outputs.tarball-path }}.sha256
-            ${{ steps.build.outputs.tarball-path }}.minisig
+            ${{ steps.build.outputs.tarball-path }}.sig
           if-no-files-found: error
           retention-days: 7
 
   attest:
     name: Attest the tarball
     needs: build
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       id-token: write # to sign the attestation with this workflow's identity
@@ -121,7 +120,7 @@ jobs:
   publish:
     name: Publish the GitHub Release
     needs: [build, attest]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
       contents: write # to create the GitHub Release and upload its files
@@ -135,8 +134,6 @@ jobs:
       - name: Install cuilo, checking the install script's SHA-256 and the binary's signature
         run: |
           set -eu
-          sudo apt-get update -qq
-          sudo apt-get install --yes --no-install-recommends minisign > /dev/null
           curl --proto '=https' --tlsv1.2 --fail --silent --show-error --output "$RUNNER_TEMP/install.sh" \
             "$CUILO_DOWNLOAD_URL/v$CUILO_VERSION/install.sh"
           echo "$INSTALL_SH_SHA256  $RUNNER_TEMP/install.sh" | sha256sum --check --strict
@@ -151,7 +148,7 @@ jobs:
       - name: Publish the tarball, its SHA-256 and its signature
         env:
           GH_TOKEN: ${{ github.token }}
-          PUBLIC_KEY: ${{ needs.build.outputs.public-key }}
-          CUILO_PUBLIC_KEY: ${{ vars.CUILO_PUBLIC_KEY }}
+          KEY_ID: ${{ needs.build.outputs.key-id }}
+          CUILO_KEY_ID: ${{ vars.CUILO_KEY_ID }}
         run: |
-          "$RUNNER_TEMP/cuilo/bin/cuilo" --no-input pack publish "$PACK_DIR" --yes --tag "$GITHUB_REF_NAME" --key "${CUILO_PUBLIC_KEY:-$PUBLIC_KEY}"
+          "$RUNNER_TEMP/cuilo/bin/cuilo" --no-input pack publish "$PACK_DIR" --yes --tag "$GITHUB_REF_NAME" --key "${CUILO_KEY_ID:-$KEY_ID}"

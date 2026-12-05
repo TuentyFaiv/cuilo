@@ -34,7 +34,7 @@ Without a token, cuilo downloads from `codeload.github.com`. With a token for `g
 
 ### HTTPS tarball
 
-An `https://` URL whose path ends in `.tar.gz` or `.tgz`. If the archive wraps every file in one top folder, as release archives do, cuilo removes that folder. When the archive has no `pack.minisig`, cuilo also downloads the [signature beside it](/packs/signing/#signatures-beside-a-tarball), at the same URL with `.minisig` added to its path.
+An `https://` URL whose path ends in `.tar.gz` or `.tgz`. If the archive wraps every file in one top folder, as release archives do, cuilo removes that folder. When the archive has no `pack.sig`, cuilo also downloads the [signature beside it](/packs/signing/#signatures-beside-a-tarball), at the same URL with `.sig` added to its path.
 
 ### Git over SSH
 
@@ -102,7 +102,7 @@ digest = "sha256:7ed4cf6fb1364c68d53fc6d1a941d8e5ed266bf41cda4801d5d4bafd80ea8c6
 
 - `source` is the source in its full form: `./my-pack` becomes `path:./my-pack` and `ui` becomes `official:ui`. A folder given as an absolute path gets no `source`, since it only exists on your machine, so pass `--from` again to use it.
 - `digest` is the SHA-256 of every file in the pack except its signature. From a `gh:`, `git:` or `https://` source, cuilo leaves out what [`cuilo pack build`](/packs/publish/#build) leaves out of a release tarball: the entries at the pack's root whose names start with `.`, such as `.gitignore` and `.github/`, and its `dist` folder. So a pack has the same digest from its repository's archive as from its release tarball. A [registry item](/packs/registry-items/#update-an-item)'s pack is pinned by the items cuilo downloaded instead, since what it builds from them differs between projects.
-- `signer` is added when a trusted key signed the pack; see [signing](/packs/signing/).
+- `signer`, the key id of the key that signed the pack, is added when a trusted key signed it; see [signing](/packs/signing/).
 - `requires` lists what the pack's [`[requires]`](/packs/write-a-pack/#packs-that-build-on-other-packs) resolved to. Each required pack has a record of its own, which stays while a pack requires it or the project has pieces from it.
 
 Each command loads the packs the lockfile pins, so later commands such as `cuilo add acme-ui/card` find them without `--from`. Downloaded packs are kept in the `packs` folder of your cuilo cache by digest, so a pinned pack loads offline. Where [attestations are required](/packs/signing/#require-github-attestations), cuilo keeps the release tarball there too, and `gh` verifies it again every time the pack loads. If a source now serves other files for the same pin, cuilo refuses it:

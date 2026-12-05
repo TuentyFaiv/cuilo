@@ -33,7 +33,7 @@ await resolveSource("@acme/cards", { config });
 // { status: "resolved", source: "@acme/cards@v1.3.0", kind: "archive", url: "https://codeload.github.com/…", … }
 ```
 
-`resolveSource` turns a source into the URLs to download: GitHub repositories, HTTPS tarballs with their `.minisig`, registry items, namespaces from `cuilo.json` (listing a repository's tags for `@*`), and directory listings with the digest and key the directory pins. Official packs, folders and `git:` sources only load in cuilo, so they resolve to `{ status: "unresolved", reason }`. With `{ attestation: true }`, it resolves as cuilo does when it requires attestations: a `gh:` source resolves to its tag's release tarball, with the repository and tag its GitHub attestation must name, and a source no attestation can name throws.
+`resolveSource` turns a source into the URLs to download: GitHub repositories, HTTPS tarballs with their `.sig`, registry items, namespaces from `cuilo.json` (listing a repository's tags for `@*`), and directory listings with the digest and key the directory pins. Official packs, folders and `git:` sources only load in cuilo, so they resolve to `{ status: "unresolved", reason }`. With `{ attestation: true }`, it resolves as cuilo does when it requires attestations: a `gh:` source resolves to its tag's release tarball, with the repository and tag its GitHub attestation must name, and a source no attestation can name throws.
 
 ## Validation
 

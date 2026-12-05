@@ -9,6 +9,7 @@ mod programs;
 mod propose;
 mod publish;
 mod scaffold;
+mod sign;
 
 use std::path::{Component, Path, PathBuf};
 
@@ -34,6 +35,7 @@ pub(crate) fn run(command: &PackCommand, root: &Path, json: bool, interactive: b
 	match command {
 		PackCommand::New(args) => scaffold::command(args, root, talk),
 		PackCommand::Keygen(args) => keys::command(args, root, talk),
+		PackCommand::Sign(args) => sign::command(args, root, talk),
 		PackCommand::Build(args) => build::command(args, root, talk),
 		PackCommand::Publish(args) => publish::command(args, root, talk),
 		PackCommand::Ci(args) => ci::command(args, root, talk),

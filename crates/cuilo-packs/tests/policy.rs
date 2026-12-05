@@ -12,14 +12,11 @@ use cuilo_core::Pack;
 use cuilo_core::directory::Tier;
 use cuilo_core::policy::Policy;
 use cuilo_core::workspace::Lockfile;
+use cuilo_packs::signing::SigningKey;
 use cuilo_packs::transport::{Fetch, FetchError, Header};
 use cuilo_packs::{Resolver, SourceError};
 
 type TestResult = Result<(), Box<dyn Error>>;
-
-/// The key and signature of `acme-ui` 1.0.0 as [`signed_pack`] writes it.
-const KEY: &str = "RWRoNVPtXUMWT93TXAEzSgMQZZO8ItvIHAOjovCmL8xjnEh0Jbz/QIcL";
-const SIGNATURE: &str = "untrusted comment: signature from minisign secret key\nRURoNVPtXUMWTwf60Z+FqIU8Kg2A247WnbQ67fKsJVTbt16ZSzT/wI2BqVqfgdY78u6apmBmwIjqJO+LXdRyGcjQFc/Kw4AV6wc=\ntrusted comment: cuilo test\n9sVbAN6oo2zXPKxKO5Vh31KImaRHODicdPG7GoGTynXPW8z6Wg60l+1Y0VMWMyNn+YpJNm+clfIx2W0K/wbQBQ==\n";
 
 /// Counts downloads and refuses each one.
 #[derive(Debug, Default)]
@@ -61,23 +58,40 @@ fn write(dir: &Path, files: &[(&str, &str)]) -> TestResult {
 	Ok(())
 }
 
-/// The pack the test signature covers, in `dir/mine`.
-fn signed_pack(dir: &Path) -> TestResult {
+/// Writes `acme-ui` 1.0.0 to `dir/mine`, signed by a key made for it, and returns that key's id.
+fn signed_pack(dir: &Path) -> Result<String, Box<dyn Error>> {
+	let files = [
+		(
+			"pack.toml",
+			"schema_version = 1\nname = \"acme-ui\"\nversion = \"1.0.0\"\n",
+		),
+		(
+			"pieces/atom/piece.toml",
+			"schema_version = 1\nname = \"atom\"\ntarget = \"src\"\n",
+		),
+		("pieces/atom/files/atom.ts", "x\n"),
+	];
+	let pack = Pack::from_files(
+		files
+			.iter()
+			.map(|(path, text)| ((*path).to_owned(), text.as_bytes().to_vec()))
+			.collect(),
+	)?;
+	let key = SigningKey::generate()?;
+	let signature = key.sign(&pack.signed_comment(), b"")?.to_text();
+	let mut files: Vec<(String, &str)> = files
+		.iter()
+		.map(|(path, text)| (format!("mine/{path}"), *text))
+		.collect();
+	files.push(("mine/pack.sig".to_owned(), &signature));
 	write(
 		dir,
-		&[
-			(
-				"mine/pack.toml",
-				"schema_version = 1\nname = \"acme-ui\"\nversion = \"1.0.0\"\n",
-			),
-			(
-				"mine/pieces/atom/piece.toml",
-				"schema_version = 1\nname = \"atom\"\ntarget = \"src\"\n",
-			),
-			("mine/pieces/atom/files/atom.ts", "x\n"),
-			("mine/pack.minisig", SIGNATURE),
-		],
-	)
+		&files
+			.iter()
+			.map(|(path, text)| (path.as_str(), *text))
+			.collect::<Vec<_>>(),
+	)?;
+	Ok(key.public().id())
 }
 
 #[test]
@@ -170,34 +184,27 @@ fn a_folder_should_load_and_leave_the_pack_rules_to_the_plan() -> TestResult {
 #[test]
 fn keys_the_policy_lists_should_verify_signatures_the_user_config_does_not_trust() -> TestResult {
 	let dir = scratch()?;
-	signed_pack(dir.path())?;
+	let key = signed_pack(dir.path())?;
 	let fetch = Arc::new(Counted::default());
 	let plain = resolver(dir.path(), &fetch, &[]);
 	let governed = resolver(dir.path(), &fetch, &[]).policy(policy(&format!(
-		"schema_version = 1\n[packs]\nsigners = [\"{KEY}\"]\n"
+		"schema_version = 1\n[packs]\nsigners = [\"{key}\"]\n"
 	))?)?;
 
 	assert_eq!(plain.resolve("./mine", None)?.signer(), None);
-	assert_eq!(governed.resolve("./mine", None)?.signer(), Some(KEY));
+	assert_eq!(governed.resolve("./mine", None)?.signer(), Some(key.as_str()));
 	Ok(())
 }
 
 #[test]
-fn a_policy_key_with_another_keys_id_should_be_refused() -> TestResult {
-	let dir = scratch()?;
-	let fetch = Arc::new(Counted::default());
-	let same_id = "RWRoNVPtXUMWT9wCGHLqD4K3gkD+SjXlwrRy/T5OvDi5hxeTdxJ/6HVN";
-	let text = format!("schema_version = 1\n[packs]\nsigners = [\"{KEY}\", \"{same_id}\"]\n");
+fn a_policy_signer_that_is_not_a_key_id_should_be_refused() {
+	let error =
+		policy("schema_version = 1\n[packs]\nsigners = [\"RWRoNVPtXUMWT93TXAEzSgMQZZO8ItvIHAOjovCmL8xjnEh0Jbz/QIcL\"]\n")
+			.err()
+			.map(|error| error.to_string())
+			.unwrap_or_default();
 
-	let error = resolver(dir.path(), &fetch, &[]).policy(policy(&text)?).unwrap_err();
-
-	assert_eq!(
-		error.to_string(),
-		format!(
-			"`packs.signers` in `cuilo.policy.toml` lists the key `{same_id}`, whose key id 4F16435DED533568 is also the id of a different key in `packs.signers` in `cuilo.policy.toml`; keep only the one you meant to trust"
-		)
-	);
-	Ok(())
+	assert!(error.contains("is not a key id"), "{error}");
 }
 
 #[test]

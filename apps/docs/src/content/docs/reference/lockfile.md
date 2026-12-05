@@ -9,7 +9,7 @@ editUrl: false
 
 `cuilo.lock`: what cuilo generated, so updates can merge with local edits; commit it.
 
-Editors can complete and check this file with its JSON Schema, [`lock.schema.json`](https://cuilo.dev/schemas/v2.0.0-alpha.2/lock.schema.json). cuilo rewrites this file on every change, so it carries no `#:schema` line; tools that check it can load the schema from that URL. Other versions are listed in [JSON Schemas](/reference/schemas/).
+Editors can complete and check this file with its JSON Schema, [`lock.schema.json`](https://cuilo.dev/schemas/v2.0.0-beta.0/lock.schema.json). cuilo rewrites this file on every change, so it carries no `#:schema` line; tools that check it can load the schema from that URL. Other versions are listed in [JSON Schemas](/reference/schemas/).
 
 ## Fields
 
@@ -188,7 +188,7 @@ As the requiring pack's `[requires]` names it, e.g. `@acme/base` or `official:ui
 
 **Type:** `string` · optional
 
-Minisign key that signed it, as in the user config's `signing.keys`; later versions need the same key.
+Id of the key that signed it, as in the user config's `signing.keys`; later versions need the same key.
 
 #### `pack[].source`
 

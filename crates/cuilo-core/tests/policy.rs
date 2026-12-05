@@ -22,8 +22,8 @@ use cuilo_core::{Engine, EngineError, Pack, PieceRequest, UserConfig, Values};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-const KEY: &str = "RWRoNVPtXUMWT93TXAEzSgMQZZO8ItvIHAOjovCmL8xjnEh0Jbz/QIcL";
-const OTHER_KEY: &str = "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3";
+const KEY: &str = "4f16435ded533568bcd1c9a8e0f7d2b6a3c5e4f1029384756afbecd1203948a7";
+const OTHER_KEY: &str = "9d3c2b1a0f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a392817061f2e";
 const ORG_URL: &str = "https://policies.acme.dev/cuilo.policy.toml";
 
 fn scratch() -> Result<tempfile::TempDir, Box<dyn Error>> {

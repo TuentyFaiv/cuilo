@@ -555,7 +555,7 @@ fn pack_list_should_include_the_official_packs() -> TestResult {
 		.args(["pack", "list"])
 		.assert()
 		.success()
-		.stdout(contains("ui 0.2.0").and(contains("backend 0.2.0")));
+		.stdout(contains("ui 0.3.0").and(contains("backend 0.3.0")));
 	Ok(())
 }
 

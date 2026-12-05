@@ -130,7 +130,8 @@ mod https {
 
 	const TIMEOUT: Duration = Duration::from_secs(60);
 
-	/// HTTPS downloads with rustls, trusting the certificates the operating system trusts.
+	/// HTTPS downloads with rustls, trusting the certificates the operating system trusts; key exchange prefers
+	/// X25519MLKEM768, which hosts that support it agree on instead of X25519.
 	#[derive(Default)]
 	pub struct HttpsFetch {
 		agent: OnceLock<Agent>,
@@ -154,7 +155,7 @@ mod https {
 				let tls = TlsConfig::builder()
 					.provider(TlsProvider::Rustls)
 					.root_certs(RootCerts::from(roots))
-					.unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+					.unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
 					.build();
 				Agent::config_builder()
 					.https_only(true)

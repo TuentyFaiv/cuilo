@@ -169,9 +169,12 @@ pub(crate) enum PackCommand {
 	Propose(ProposeArgs),
 	/// Create a pack folder with a sample piece, a README and the GitHub Actions workflow of `cuilo pack ci`.
 	New(NewArgs),
-	/// Create a minisign key pair to sign packs; the secret key is encrypted with a password, read from
+	/// Create an ML-DSA-87 key pair to sign packs; the secret key is encrypted with a password, read from
 	/// `CUILO_KEY_PASSWORD` without a terminal.
 	Keygen(KeygenArgs),
+	/// Sign a pack folder in place as `pack.sig`, for loading from a git tag: it signs the pack as a `gh:` or `git:`
+	/// source of the tag loads it, which leaves out the entries at its root whose names start with `.` and `dist`.
+	Sign(SignArgs),
 	/// Check a pack and write a reproducible tarball, its SHA-256 and, with `--sign`, its signature.
 	Build(BuildArgs),
 	/// Publish a built pack as a GitHub Release of its repository with `gh`, after showing what it will do.
@@ -186,7 +189,7 @@ impl PackCommand {
 	pub(crate) fn authors(&self) -> bool {
 		matches!(
 			self,
-			Self::New(_) | Self::Keygen(_) | Self::Build(_) | Self::Publish(_) | Self::Ci(_)
+			Self::New(_) | Self::Keygen(_) | Self::Sign(_) | Self::Build(_) | Self::Publish(_) | Self::Ci(_)
 		)
 	}
 }
@@ -233,11 +236,21 @@ pub(crate) struct KeygenArgs {
 }
 
 #[derive(Debug, Args)]
+pub(crate) struct SignArgs {
+	/// The pack folder.
+	#[arg(default_value = ".")]
+	pub(crate) path: PathBuf,
+	/// The secret key: a file, or the name of a key `cuilo pack keygen` made.
+	#[arg(long, value_name = "KEY", default_value = "pack")]
+	pub(crate) key: String,
+}
+
+#[derive(Debug, Args)]
 pub(crate) struct BuildArgs {
 	/// The pack folder.
 	#[arg(default_value = ".")]
 	pub(crate) path: PathBuf,
-	/// Sign with this minisign secret key: a file, or the name of a key `cuilo pack keygen` made.
+	/// Sign with this secret key: a file, or the name of a key `cuilo pack keygen` made.
 	#[arg(long, value_name = "KEY")]
 	pub(crate) sign: Option<String>,
 	/// Folder for the tarball and the files beside it; default: `dist` in the pack folder.
@@ -260,8 +273,8 @@ pub(crate) struct PublishArgs {
 	/// release is published.
 	#[arg(long)]
 	pub(crate) list: bool,
-	/// The public key the build is signed with: a `.pub` file, the name of a key `cuilo pack keygen` made, or the key
-	/// itself; default: the key in cuilo's keys folder with the signature's key id.
+	/// The key the build is signed with: its key id, a `.pub` file or the name of a key `cuilo pack keygen` made;
+	/// default: the key in cuilo's keys folder with the signature's key id.
 	#[arg(long, value_name = "KEY")]
 	pub(crate) key: Option<String>,
 	/// Publish the release of this tag, which exists already at the commit checked out and is the tag of the version

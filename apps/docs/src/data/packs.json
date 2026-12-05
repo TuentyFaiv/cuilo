@@ -1323,7 +1323,7 @@
         "description": "Piezas de backend por capas: recursos REST, errores con problem details, middleware y conexiones a la base de datos para Axum, Hono, Express, FastAPI, chi y Echo."
       }
     },
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   {
     "description": "Atomic design UI pieces (atoms, molecules, organisms) for Svelte, Astro, Leptos, Dioxus, Yew, SwiftUI and other web and native stacks.",
@@ -2360,6 +2360,6 @@
         "description": "Piezas de UI de diseño atómico (átomos, moléculas y organismos) para Svelte, Astro, Leptos, Dioxus, Yew, SwiftUI y otros stacks web y nativos."
       }
     },
-    "version": "0.2.0"
+    "version": "0.3.0"
   }
 ]

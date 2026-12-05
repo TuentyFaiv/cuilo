@@ -5,10 +5,11 @@ description: Install cuilo with the install script, npm, Homebrew or Cargo, chec
 
 import { Aside, Code, Tabs, TabItem } from "@astrojs/starlight/components";
 
-import { cargoBinstall, cargoInstall, version } from "../../release";
+import releaseKey from "../../data/release-key.json";
+import { cargoInstall, version } from "../../release";
 
-<Aside type="caution" title="cuilo 2 is in alpha">
-Every channel below installs the newest pre-release. Formats and commands can still change until the beta; the [changelog](/changelog/) lists each change.
+<Aside type="caution" title="cuilo 2 is in beta">
+Every channel below installs the newest pre-release. Formats and commands can still change until 2.0; the [changelog](/changelog/) lists each breaking change and what to do.
 </Aside>
 
 ## Install a release
@@ -67,11 +68,11 @@ brew install tuentyfaiv/tap/cuilo
 </TabItem>
 <TabItem label="Cargo">
 
-<Code code={cargoBinstall} lang="sh" />
-
-Or build it from crates.io:
+Build it from crates.io:
 
 <Code code={cargoInstall} lang="sh" />
+
+`cargo binstall` doesn't install cuilo: it checks only minisign signatures, and cuilo's releases carry ML-DSA-87 ones, so cuilo's crate turns all of its strategies off and it stops with an error.
 
 </TabItem>
 </Tabs>
@@ -100,7 +101,8 @@ Both scripts read these environment variables:
 | --------------------------- | ----------------------------------------------------------------------------------------------- |
 | `CUILO_VERSION`             | The version to install. The default is the newest stable release, or the newest pre-release while there is no stable one. |
 | `CUILO_INSTALL`             | The install folder instead of `~/.cuilo`. The binary goes in its `bin` folder.                  |
-| `CUILO_REQUIRE_SIGNATURE=1` | Refuse to install unless `minisign` checks the signature.                                       |
+| `CUILO_REQUIRE_SIGNATURE=1` | Refuse to install unless OpenSSL checks the signature.                                          |
+| `CUILO_OPENSSL`             | The OpenSSL that checks the signature, 3.5 or later. The default is `openssl`, else Homebrew's `openssl@3` on macOS or Git for Windows' own. |
 | `CUILO_NO_MODIFY_PATH=1`    | Windows only: leave your user `PATH` alone.                                                     |
 
 You can also pass the version as an argument:
@@ -113,35 +115,35 @@ curl --proto '=https' --tlsv1.2 -fsSL https://dl.cuilo.dev/install.sh | sh -s --
 
 | Channel                   | What checks the download                                          |
 | ------------------------- | ----------------------------------------------------------------- |
-| `install.sh`              | SHA-256, and the signature when `minisign` is installed           |
-| `install.ps1`             | SHA-256, and the signature when `minisign` is installed           |
+| `install.sh`              | SHA-256, and the ML-DSA-87 signature when OpenSSL 3.5 or later is installed |
+| `install.ps1`             | SHA-256, and the ML-DSA-87 signature when OpenSSL 3.5 or later is installed |
 | npm, pnpm, Bun or Yarn    | Lockfile integrity, npm provenance                                |
 | Homebrew                  | The formula's SHA-256                                             |
-| `cargo binstall`          | The signature                                                     |
 | `cargo install`           | crates.io checksums                                               |
 
-The install scripts say which checks ran on their last line, for example `signature and SHA-256 checked`, or `SHA-256 checked; install minisign to check the signature too`.
-
-`cargo binstall` installs only prebuilt binaries that the release key signed. cuilo's crate turns off its QuickInstall fallback, whose builds the release key never signed, and its build from source. Without a signed binary for your platform, it stops with an error; `cargo install` builds cuilo from crates.io instead.
+The install scripts say which checks ran on their last line, for example `ML-DSA-87 signature and SHA-256 checked`, or `SHA-256 checked; with OpenSSL 3.5 or later it checks the signature too`. macOS's own `openssl` is LibreSSL, which can't check ML-DSA; `brew install openssl@3` gets one that can. On Linux, distributions with OpenSSL 3.5 or later, such as Ubuntu 26.04 and Debian 13, have one already.
 
 <Aside type="caution" title="Checksums alone are not proof">
 The `SHA256SUMS` file comes from the same host as the binaries, so a checksum only catches a corrupted download. The signature and the GitHub attestation are what show that a release came from cuilo's release workflow. The first `curl … | sh` trusts the download host over HTTPS.
 </Aside>
 
-Every release file is signed with this minisign key, which is also in [`crates/cuilo/release-key.pub`](https://github.com/TuentyFaiv/cuilo/blob/main/crates/cuilo/release-key.pub):
+Every release file is signed with cuilo's release key, an ML-DSA-87 key, a post-quantum signature algorithm (NIST FIPS 204). Its signature is the same file with `.sig` added, such as `install.sh.sig`. The key is in [`crates/cuilo/release-key.pub`](https://github.com/TuentyFaiv/cuilo/blob/main/crates/cuilo/release-key.pub), and [`release-key.pem`](/release-key.pem) holds it for OpenSSL. Its key id, the SHA-256 of the key, is:
 
-```text
-RWTFcgVmt+E7Xi77vi6Q/Yu68TJDTsBTKYHqOmyjSOY4VCgpEFCwl+dK
-```
+<Code code={releaseKey.id} lang="text" />
 
-To check the install script before you run it, download it with its signature, verify it, and require the signature for the binary too:
+To check the install script before you run it, download it with its signature and verify it with OpenSSL 3.5 or later. A signature file's first three lines and the signed file are what the key signs, and its fourth line is the signature. Then require the signature for the binary too:
 
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSLO https://dl.cuilo.dev/install.sh
-curl --proto '=https' --tlsv1.2 -fsSLO https://dl.cuilo.dev/install.sh.minisig
-minisign -V -P RWTFcgVmt+E7Xi77vi6Q/Yu68TJDTsBTKYHqOmyjSOY4VCgpEFCwl+dK -m install.sh
+curl --proto '=https' --tlsv1.2 -fsSLO https://dl.cuilo.dev/install.sh.sig
+curl --proto '=https' --tlsv1.2 -fsSLO https://cuilo.dev/release-key.pem
+head -n 3 install.sh.sig > message && cat install.sh >> message
+sed -n 4p install.sh.sig | cut -c 11- | openssl base64 -d -A > signature
+openssl pkeyutl -verify -pubin -inkey release-key.pem -rawin -in message -sigfile signature
 CUILO_REQUIRE_SIGNATURE=1 sh install.sh
 ```
+
+OpenSSL prints `Signature Verified Successfully`, and `sed -n 3p install.sh.sig` shows the version the signature names.
 
 To see where an installed binary was built, check its GitHub attestation:
 
@@ -178,7 +180,7 @@ For a copy that a package manager installed globally, `cuilo upgrade` runs that 
 | Bun            | `bun add --global @cuilo/cli@<version>`                                                                                          |
 | Yarn           | `yarn global add @cuilo/cli@<version>`                                                                                           |
 | Homebrew       | `brew upgrade tuentyfaiv/tap/cuilo`                                                                                              |
-| Cargo          | `cargo binstall cuilo --version <version> --disable-strategies quick-install,compile --no-confirm` when `cargo-binstall` is installed, else `cargo install cuilo --locked --version <version>` |
+| Cargo          | `cargo install cuilo --locked --version <version>`                                                                               |
 
 Before it runs one, cuilo asks that package manager where it installs: `npm root -g`, `pnpm root -g`, `bun pm bin -g` (Bun keeps its packages in the `install/global` folder beside that one), `yarn global dir` or `brew --cellar`. For cargo, it takes `CARGO_INSTALL_ROOT`, else `CARGO_HOME`, else `~/.cargo`. When that folder doesn't hold the binary, the copy only looks global, such as a project's copy in a folder named `yarn/global`. Then `cuilo upgrade` says so on stderr and prints the command instead of running it: the project's command for a copy in `node_modules`, else the package manager's own. The question is asked only when a newer release would be installed, and stopped after 30 seconds.
 
@@ -278,7 +280,7 @@ cuilo completions powershell | Out-String | Invoke-Expression
 
 ## Build from source
 
-While 2.0 is in alpha, building from source is the way to try it. You need [rustup](https://rustup.rs). The repository pins its Rust toolchain in `rust-toolchain.toml`, and rustup installs it the first time you build.
+Build from source to try changes that are not released yet. You need [rustup](https://rustup.rs). The repository pins its Rust toolchain in `rust-toolchain.toml`, and rustup installs it the first time you build.
 
 ```sh
 git clone --branch staging https://github.com/TuentyFaiv/cuilo.git

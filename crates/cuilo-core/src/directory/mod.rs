@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 pub use change::{Finding, ListingChange, Verdict, name_clashes, other_file, review_change, review_head};
 pub use index::{
 	Derived, Described, INDEX_SCHEMA_VERSION, Index, IndexedDependency, IndexedInput, IndexedPack, IndexedPermissions,
-	IndexedPiece, IndexedVersion, InputKind, MAX_INDEX_BYTES, MAX_VERSIONS, Signer,
+	IndexedPiece, IndexedVersion, InputKind, MAX_INDEX_BYTES, MAX_VERSIONS,
 };
 pub use listing::{
 	LISTING_SCHEMA_VERSION, LISTINGS_DIR, Listing, ListingError, ListingId, ListingSource, MAX_LISTING_BYTES,

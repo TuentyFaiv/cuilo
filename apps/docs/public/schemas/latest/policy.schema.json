@@ -170,7 +170,7 @@
           ]
         },
         "signers": {
-          "description": "Minisign public keys, e.g. `[\"RWQ…\"]`; every pack except official ones must carry a valid signature by one of\nthem. cuilo checks signatures by these keys even when your user config does not trust them, and still refuses\nrevoked keys.",
+          "description": "Ids of signing keys, the 64 hex digits `cuilo pack keygen` prints; every pack except official ones must carry a\nvalid signature by one of them. cuilo checks signatures by these keys even when your user config does not trust them, and still refuses\nrevoked keys.",
           "items": {
             "type": "string"
           },

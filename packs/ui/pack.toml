@@ -1,6 +1,6 @@
 schema_version = 1
 name = "ui"
-version = "0.2.0"
+version = "0.3.0"
 description = "Atomic design UI pieces (atoms, molecules, organisms) for Svelte, Astro, Leptos, Dioxus, Yew, SwiftUI and other web and native stacks."
 kinds = ["ui", "mobile", "desktop"]
 license = "MIT"

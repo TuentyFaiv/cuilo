@@ -11,18 +11,18 @@ Cada versión de cuilo publica los esquemas JSON de sus archivos en este sitio, 
 
 ## Archivos y sus esquemas
 
-| Archivo | Esquema de 2.0.0-alpha.2 |
+| Archivo | Esquema de 2.0.0-beta.0 |
 | --- | --- |
-| `cuilo.json` o `cuilo.toml` | [`config.schema.json`](https://cuilo.dev/schemas/v2.0.0-alpha.2/config.schema.json) |
-| Configuración de usuario, `config.toml` | [`user-config.schema.json`](https://cuilo.dev/schemas/v2.0.0-alpha.2/user-config.schema.json) |
-| `cuilo.lock` | [`lock.schema.json`](https://cuilo.dev/schemas/v2.0.0-alpha.2/lock.schema.json) |
-| `pack.toml` | [`pack.schema.json`](https://cuilo.dev/schemas/v2.0.0-alpha.2/pack.schema.json) |
-| `piece.toml` | [`piece.schema.json`](https://cuilo.dev/schemas/v2.0.0-alpha.2/piece.schema.json) |
+| `cuilo.json` o `cuilo.toml` | [`config.schema.json`](https://cuilo.dev/schemas/v2.0.0-beta.0/config.schema.json) |
+| Configuración de usuario, `config.toml` | [`user-config.schema.json`](https://cuilo.dev/schemas/v2.0.0-beta.0/user-config.schema.json) |
+| `cuilo.lock` | [`lock.schema.json`](https://cuilo.dev/schemas/v2.0.0-beta.0/lock.schema.json) |
+| `pack.toml` | [`pack.schema.json`](https://cuilo.dev/schemas/v2.0.0-beta.0/pack.schema.json) |
+| `piece.toml` | [`piece.schema.json`](https://cuilo.dev/schemas/v2.0.0-beta.0/piece.schema.json) |
 
 ## Indícale el esquema a tu editor
 
-- En `cuilo.json`, agrega `"$schema": "https://cuilo.dev/schemas/v2.0.0-alpha.2/config.schema.json"`. VS Code, los IDE de JetBrains y Zed lo leen.
-- En un archivo TOML, haz que la primera línea sea `#:schema <url>`, p. ej. `#:schema https://cuilo.dev/schemas/v2.0.0-alpha.2/piece.schema.json` en `piece.toml`. Taplo (Even Better TOML) y Tombi la leen. `cuilo pack capture` escribe esta línea en los manifiestos que crea, con la URL de la versión de cuilo que los escribe.
+- En `cuilo.json`, agrega `"$schema": "https://cuilo.dev/schemas/v2.0.0-beta.0/config.schema.json"`. VS Code, los IDE de JetBrains y Zed lo leen.
+- En un archivo TOML, haz que la primera línea sea `#:schema <url>`, p. ej. `#:schema https://cuilo.dev/schemas/v2.0.0-beta.0/piece.schema.json` en `piece.toml`. Taplo (Even Better TOML) y Tombi la leen. `cuilo pack capture` escribe esta línea en los manifiestos que crea, con la URL de la versión de cuilo que los escribe.
 - `cuilo.lock` no lleva esa línea, porque cuilo reescribe el archivo; las herramientas que lo revisan pueden cargar el esquema por URL.
 
 ## Todas las versiones
@@ -31,6 +31,7 @@ Una versión cuya sección del changelog dice "sin publicar" todavía puede camb
 
 | Versión | Esquemas |
 | --- | --- |
+| 2.0.0-beta.0 | [`config`](https://cuilo.dev/schemas/v2.0.0-beta.0/config.schema.json) · [`directory-index`](https://cuilo.dev/schemas/v2.0.0-beta.0/directory-index.schema.json) · [`listing`](https://cuilo.dev/schemas/v2.0.0-beta.0/listing.schema.json) · [`lock`](https://cuilo.dev/schemas/v2.0.0-beta.0/lock.schema.json) · [`pack`](https://cuilo.dev/schemas/v2.0.0-beta.0/pack.schema.json) · [`piece`](https://cuilo.dev/schemas/v2.0.0-beta.0/piece.schema.json) · [`policy`](https://cuilo.dev/schemas/v2.0.0-beta.0/policy.schema.json) · [`user-config`](https://cuilo.dev/schemas/v2.0.0-beta.0/user-config.schema.json) |
 | 2.0.0-alpha.2 | [`config`](https://cuilo.dev/schemas/v2.0.0-alpha.2/config.schema.json) · [`directory-index`](https://cuilo.dev/schemas/v2.0.0-alpha.2/directory-index.schema.json) · [`listing`](https://cuilo.dev/schemas/v2.0.0-alpha.2/listing.schema.json) · [`lock`](https://cuilo.dev/schemas/v2.0.0-alpha.2/lock.schema.json) · [`pack`](https://cuilo.dev/schemas/v2.0.0-alpha.2/pack.schema.json) · [`piece`](https://cuilo.dev/schemas/v2.0.0-alpha.2/piece.schema.json) · [`policy`](https://cuilo.dev/schemas/v2.0.0-alpha.2/policy.schema.json) · [`user-config`](https://cuilo.dev/schemas/v2.0.0-alpha.2/user-config.schema.json) |
 | 2.0.0-alpha.1 | [`config`](https://cuilo.dev/schemas/v2.0.0-alpha.1/config.schema.json) · [`lock`](https://cuilo.dev/schemas/v2.0.0-alpha.1/lock.schema.json) · [`pack`](https://cuilo.dev/schemas/v2.0.0-alpha.1/pack.schema.json) · [`piece`](https://cuilo.dev/schemas/v2.0.0-alpha.1/piece.schema.json) · [`user-config`](https://cuilo.dev/schemas/v2.0.0-alpha.1/user-config.schema.json) |
 | 2.0.0-alpha.0 | [`config`](https://cuilo.dev/schemas/v2.0.0-alpha.0/config.schema.json) · [`lock`](https://cuilo.dev/schemas/v2.0.0-alpha.0/lock.schema.json) · [`pack`](https://cuilo.dev/schemas/v2.0.0-alpha.0/pack.schema.json) · [`piece`](https://cuilo.dev/schemas/v2.0.0-alpha.0/piece.schema.json) · [`user-config`](https://cuilo.dev/schemas/v2.0.0-alpha.0/user-config.schema.json) |

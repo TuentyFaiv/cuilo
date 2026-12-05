@@ -290,9 +290,9 @@ fn refuse_unready(
 	}
 }
 
-/// The public key the build's signature names, checked to verify it.
+/// The id of the key the build's signature names, checked to verify it.
 fn verified_key(root: &Path, args: &PublishArgs, built: &Built, assets: &Assets) -> anyhow::Result<String> {
-	let key = keys::public_key(root, args.key.as_deref(), &assets.key_id)?;
+	let key = keys::key_id(root, args.key.as_deref(), &assets.key_id)?;
 	build::verify(built, &assets.signature_text, &key).map_err(|error| {
 		anyhow!(
 			"`{}` does not verify with the key {}: {error}; sign this build again with `cuilo pack build --sign <key>`",
@@ -447,31 +447,28 @@ fn assets(built: &Built, out: &Path) -> anyhow::Result<Assets> {
 		"`{}` is missing or does not match the tarball; build again with `cuilo pack build`",
 		sha256.display()
 	);
-	let minisig = out.join(format!("{}.minisig", built.file_name));
-	let Ok(signature_text) = fs::read_to_string(&minisig) else {
+	let signature_file = out.join(format!("{}.sig", built.file_name));
+	let Ok(signature_text) = fs::read_to_string(&signature_file) else {
 		bail!(
 			"`{}` is not signed: `{}` does not exist. `cuilo pack publish` publishes only signed packs, so users can check who published them; sign the build with `cuilo pack build --sign <key>`",
 			tarball.display(),
-			minisig.display()
+			signature_file.display()
 		);
 	};
 	let stale = || {
 		anyhow!(
 			"`{}` signs other files; sign this build with `cuilo pack build --sign <key>`",
-			minisig.display()
+			signature_file.display()
 		)
 	};
-	let signature = minisign::SignatureBox::from_string(&signature_text).map_err(|_| stale())?;
-	let comment = signature.trusted_comment().map_err(|_| stale())?;
-	ensure!(comment == built.pack.signed_message().trim_end(), stale());
-	let key_id = <[u8; 8]>::try_from(signature.keynum())
-		.map(|keynum| format!("{:016X}", u64::from_le_bytes(keynum)))
-		.map_err(|_| stale())?;
+	let signature = cuilo_packs::signing::Signature::parse(&signature_text).ok_or_else(stale)?;
+	ensure!(signature.comment() == built.pack.signed_comment(), stale());
+	let key_id = signature.key_id();
 	let real = |path: PathBuf| path.canonicalize().unwrap_or(path);
 	let assets = Assets {
 		tarball: real(tarball),
 		sha256: real(sha256),
-		signature: real(minisig),
+		signature: real(signature_file),
 		signature_text,
 		key_id,
 	};
@@ -693,7 +690,7 @@ fn release_command(built: &Built, assets: &Assets, release: &Release) -> anyhow:
 		args.push("--prerelease".to_owned());
 	}
 	let signed = format!(
-		"signed with the minisign key {}; the signature is `{}.minisig`",
+		"signed with the ML-DSA-87 key {}; the signature is `{}.sig`",
 		assets.key_id, built.file_name
 	);
 	let notes = format!(
@@ -829,18 +826,18 @@ mod tests {
 		}
 	}
 
-	/// A built pack folder, at the top of the repository [`Fake`] stands for, signed by a new key whose public key
-	/// it returns; unsigned with `signed` false.
+	/// A built pack folder, at the top of the repository [`Fake`] stands for, signed by a new key whose id it
+	/// returns; unsigned with `signed` false.
 	fn signed_pack(signed: bool) -> (tempfile::TempDir, Fake, String) {
 		let (dir, fake) = built_pack();
-		let pair = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+		let key = cuilo_packs::signing::SigningKey::generate().unwrap();
 		if signed {
 			let out = dir.path().join(DIST);
 			let built = build::check(dir.path(), &out).unwrap();
-			let signature = build::sign(&built, &pair.sk, &pair.pk).unwrap();
-			fs::write(out.join(format!("{}.minisig", built.file_name)), signature).unwrap();
+			let signature = build::sign(&built, &key).unwrap();
+			fs::write(out.join(format!("{}.sig", built.file_name)), signature).unwrap();
 		}
-		(dir, fake, pair.pk.to_base64())
+		(dir, fake, key.public().id())
 	}
 
 	fn args(key: &str, list: bool) -> PublishArgs {
@@ -929,19 +926,19 @@ mod tests {
 		let built = build::check(dir.path(), &out).unwrap();
 		let keys = tempfile::tempdir().unwrap();
 		let created = super::super::keys::create(&keys.path().join("keys"), "pack", Some("pw".to_owned()), None).unwrap();
-		let (secret, public) = super::super::keys::open(&created.secret, Some("pw".to_owned()), None).unwrap();
-		let signature = build::sign(&built, &secret, &public).unwrap();
-		let minisig = out.join(format!("{}.minisig", built.file_name));
-		fs::write(&minisig, &signature).unwrap();
+		let key = super::super::keys::open(&created.secret, Some("pw".to_owned()), None).unwrap();
+		let signature = build::sign(&built, &key).unwrap();
+		let signature_file = out.join(format!("{}.sig", built.file_name));
+		fs::write(&signature_file, &signature).unwrap();
 
 		let signed = assets(&built, &out).unwrap();
 		fs::write(
-			&minisig,
+			&signature_file,
 			signature.replace("cuilo pack acme-ui 0.1.0", "cuilo pack acme-ui 0.0.9"),
 		)
 		.unwrap();
 		let stale_signature = assets(&built, &out).unwrap_err().to_string();
-		fs::remove_file(&minisig).unwrap();
+		fs::remove_file(&signature_file).unwrap();
 		fs::write(
 			out.join(format!("{}.sha256", built.file_name)),
 			"0000  acme-ui-0.1.0.tar.gz\n",
@@ -949,7 +946,7 @@ mod tests {
 		.unwrap();
 		let stale_sha256 = assets(&built, &out).unwrap_err().to_string();
 
-		assert_eq!(Some(signed.key_id), cuilo_packs::signer_id(&public.to_base64()));
+		assert_eq!(signed.key_id, created.public.id());
 		assert!(
 			stale_signature.ends_with("signs other files; sign this build with `cuilo pack build --sign <key>`"),
 			"{stale_signature}"
@@ -971,10 +968,7 @@ mod tests {
 			.unwrap_err()
 			.to_string();
 		let (dir, fake, _) = signed_pack(true);
-		let other = minisign::KeyPair::generate_unencrypted_keypair()
-			.unwrap()
-			.pk
-			.to_base64();
+		let other = cuilo_packs::signing::SigningKey::generate().unwrap().public().id();
 		let wrong = publish(&args(&other, false), dir.path(), talk, &fake, &mut |_| Ok(true))
 			.unwrap_err()
 			.to_string();

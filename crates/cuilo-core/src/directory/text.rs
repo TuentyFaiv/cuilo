@@ -66,21 +66,9 @@ pub(crate) fn is_login(text: &str) -> bool {
 		&& !text.contains("--")
 }
 
-/// Whether `text` could be a minisign public key: `RW` and 54 more base64 characters.
-pub(crate) fn is_public_key(text: &str) -> bool {
-	text.len() == 56
-		&& text.starts_with("RW")
-		&& text
-			.chars()
-			.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '='))
-}
-
-/// Whether `text` is a minisign key id as minisign prints it: 16 uppercase hex digits.
+/// Whether `text` is a key id as cuilo prints it: the SHA-256 of an ML-DSA-87 public key, 64 lowercase hex digits.
 pub(crate) fn is_key_id(text: &str) -> bool {
-	text.len() == 16
-		&& text
-			.chars()
-			.all(|c| c.is_ascii_digit() || c.is_ascii_uppercase() && c.is_ascii_hexdigit())
+	text.len() == 64 && text.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'))
 }
 
 /// Checks that `text` is 1 to `max` characters that `allowed` accepts, for names and versions of packages and stack
@@ -202,11 +190,7 @@ mod tests {
 			assert!(https_url("`homepage`", url, max(urls)).is_err(), "{url}");
 		}
 		let keys = &cases["keys"];
-		for (section, valid) in [
-			("logins", is_login as fn(&str) -> bool),
-			("publicKeys", is_public_key),
-			("keyIds", is_key_id),
-		] {
+		for (section, valid) in [("logins", is_login as fn(&str) -> bool), ("keyIds", is_key_id)] {
 			for text in strings(&keys[section]["valid"]) {
 				assert!(valid(text), "{section}: {text}");
 			}
@@ -223,13 +207,9 @@ mod tests {
 		assert!(!is_login("-a"));
 		assert!(!is_login("a--b"));
 		assert!(!is_login(&"a".repeat(40)));
-		assert!(is_public_key(
-			"RWRoNVPtXUMWT93TXAEzSgMQZZO8ItvIHAOjovCmL8xjnEh0Jbz/QIcL"
-		));
-		assert!(!is_public_key(
-			"RWRoNVPtXUMWT93TXAEzSgMQZZO8ItvIHAOjovCmL8xjnEh0Jbz/QIc<"
-		));
-		assert!(is_key_id("1C507A396C8260A0"));
-		assert!(!is_key_id("1c507a396c8260a0"));
+		assert!(is_key_id(&"0a".repeat(32)));
+		assert!(!is_key_id(&"0A".repeat(32)));
+		assert!(!is_key_id("1C507A396C8260A0"));
+		assert!(!is_key_id("RWRoNVPtXUMWT93TXAEzSgMQZZO8ItvIHAOjovCmL8xjnEh0Jbz/QIcL"));
 	}
 }

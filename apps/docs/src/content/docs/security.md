@@ -107,23 +107,23 @@ ast-grep, which runs a pack's `ast_grep` migrations, the external patchers in yo
 
 ## Signatures and signer pinning
 
-A pack can be signed with [minisign](https://jedisct1.github.io/minisign/). The signature covers the one-line message `cuilo pack <name> <version> <digest>` and lives in `pack.minisig` at the pack root, or, for a tarball, in the [`.minisig` file beside it](/packs/signing/#signatures-beside-a-tarball). You choose which keys to trust in the `[signing]` table of your user config:
+A pack can be signed with ML-DSA-87 (NIST FIPS 204), a post-quantum signature algorithm, which cuilo makes and checks with aws-lc-rs. The signature covers the one-line comment `cuilo pack <name> <version> <digest>` and lives in `pack.sig` at the pack root, or, for a tarball, in the [`.sig` file beside it](/packs/signing/#signatures-beside-a-tarball). It carries the public key that made it, and cuilo trusts keys by their key id, the SHA-256 of that public key. You choose which keys to trust in the `[signing]` table of your user config:
 
 ```toml
 [signing]
-require = true                 # refuse unsigned packs and packs signed by keys you have not trusted
-keys = { acme = "RWQ…" }       # minisign public keys
-revoked = ["1C3B7AE36BE79191"] # key ids refused even when the signature is valid
+require = true  # refuse unsigned packs and packs signed by keys you have not trusted
+keys = { acme = "9e8ac644550e5835eb4e92c32ac31829b84c7181ceac788485c76b001b4fa364" }  # key ids
+revoked = ["0a9854e7098d4399d04e78a939b38ba1bc445457935a72fe57e054ad0cac1c7b"]  # key ids refused even when the signature is valid
 ```
 
-- These are always refused: a `pack.minisig` that is not a minisign signature, a signature by a revoked key, and a signature by a trusted key that does not match the pack's files. Revoked keys come from your `revoked` list, from a list built into cuilo, and from the [list the cuilo project publishes](/packs/signing/#revoke-a-key) at `https://dl.cuilo.dev/revoked-keys.txt`, which cuilo downloads at most once a day when a command loads a signed pack that is not official.
-- A published list counts only when the cuilo release key signs it, with the signed comment `cuilo revoked-keys <serial> <YYYY-MM-DD>`, the day it was signed. cuilo refuses a list that is older than its copy or than the list built into it, by serial and then by that day; that revokes other keys under the same serial; or that leaves out a key either revokes. So replaying an older signed list can't take a revocation back, not even into an empty cache. A download that doesn't verify never replaces the copy, and cuilo warns about it. Offline, the copy and the built-in list still apply, and cuilo warns once the copy is more than a week old.
+- These are always refused: a `pack.sig` that is not a cuilo signature, a signature by a revoked key, and a signature by a trusted key that does not match the pack's files. Revoked keys come from your `revoked` list, from a list built into cuilo, and from the [list the cuilo project publishes](/packs/signing/#revoke-a-key) at `https://dl.cuilo.dev/revoked-keys.txt`, which cuilo downloads at most once a day when a command loads a signed pack that is not official.
+- A published list counts only when the cuilo release key signs it, in `revoked-keys.txt.sig`, with the signed comment `cuilo revoked-keys <serial> <YYYY-MM-DD>`, the day it was signed. cuilo refuses a list that is older than its copy or than the list built into it, by serial and then by that day; that revokes other keys under the same serial; or that leaves out a key either revokes. So replaying an older signed list can't take a revocation back, not even into an empty cache. A download that doesn't verify never replaces the copy, and cuilo warns about it. Offline, the copy and the built-in list still apply, and cuilo warns once the copy is more than a week old.
 - Every release signs the list again, so cuilo warns when the newest list it has was signed more than 90 days ago: a host that keeps serving an old copy is noticed. A cache file that says cuilo checked later than now counts as stale, and two cuilo commands refreshing at once never put an older list back.
 - `CUILO_REVOCATIONS_URL` and `CUILO_REVOCATIONS_KEY` add another list, kept apart from the official one, which cuilo still downloads; it can only add revoked keys, never remove the official list's. cuilo reads them from the environment it starts in, never from project files it reads, so whoever starts cuilo sets them, an [MCP config](#environment-variables) included. In `cuilo mcp` and `cuilo rpc`, the warnings come with the response as `notes`, so the agent can tell you.
 - An unsigned pack, or one signed by a key you have not trusted, loads only when `require` is off. It then counts as unsigned.
 - A pack from a [namespace written with `@*`](/packs/sources/#namespace), such as `"@acme": "gh:acme/packs@*"`, must be signed by a key you trust even when `require` is off. cuilo picks the newest version tag there, so without a signature anyone who can push a tag to that repository could choose the code you get. The pack there must also have the name you ask for: `@acme/cards` takes only a pack named `cards`, so a tag cannot hand you another pack, signed by a key you trust for that one. This covers `cuilo pack add`, `cuilo update` and packs that another pack requires through the namespace. A namespace pinned to one tag, such as `gh:acme/packs@v1.2.0`, still takes unsigned packs.
-- Two trusted keys with the same key id are a config error.
-- The lockfile records the whole public key that verified each pack, not only its key id. A later version signed by another key, or not signed, is refused.
+- A key id is the SHA-256 of the whole public key, so two keys can't share one, and a key or key id in another format is refused.
+- The lockfile records the key id that verified each pack. A later version signed by another key, or not signed, is refused.
 - Official packs ship inside cuilo and need no signature.
 
 See [Sign a pack](/packs/signing/).
@@ -141,7 +141,7 @@ With `--require-attestation`, `signing.attestations` in your user config or `pac
 
 ## Lockfile digests
 
-`cuilo.lock` records each pack's source and the SHA-256 digest of its files. The signature file is not part of the digest. A [registry item](/packs/registry-items/#update-an-item)'s pack is pinned by the items cuilo downloaded instead: cuilo builds it in each project, so its files differ between machines, but every machine gets the same items. A pinned one builds only from cached items that still hash to the pin, or from downloaded ones that do.
+`cuilo.lock` records each pack's source and the SHA-256 digest of its files. The signature file is not part of the digest. Quantum computers don't meaningfully weaken SHA-256, so digests and key ids stay SHA-256 while signatures are ML-DSA-87. A [registry item](/packs/registry-items/#update-an-item)'s pack is pinned by the items cuilo downloaded instead: cuilo builds it in each project, so its files differ between machines, but every machine gets the same items. A pinned one builds only from cached items that still hash to the pin, or from downloaded ones that do.
 
 - A pinned pack loads from the cache, offline.
 - A source that now serves different files for the same pin is refused.
@@ -160,7 +160,7 @@ A `cuilo.policy.toml` at the project root sets limits that every plan must keep:
 
 - A plan that breaks a rule shows every violation, and nothing applies it. The exit code is `3`, also with `--dry-run`, and no flag overrides a policy. Over MCP, `apply_plan` and `verify_plan` refuse such a plan.
 - cuilo downloads nothing from a source that `packs.sources` leaves out, including the packs a pack requires and the tags of a namespace. When the policy can't be read, such as an org policy that can't be reached, cuilo loads none of the packs the lockfile pins, and every command that needs the policy fails with its error.
-- The keys in `packs.signers` verify signatures even when your user config does not trust them. Revoked keys stay refused.
+- The keys whose ids `packs.signers` lists verify signatures even when your user config does not trust them. Revoked keys stay refused.
 - A project's policy can extend an org policy pinned by its SHA-256. A download with another hash is refused, and the cached copy's hash is checked on every read. A project policy that tries to loosen one of the org's rules is refused with an error that names it.
 - No pack or patch writes `cuilo.policy.toml`, `cuilo.json` or `cuilo.toml`, so no pack can point a namespace the policy trusts somewhere else. Protect them with CODEOWNERS, `cuilo.json` above all when the policy lists a namespace such as `@acme`.
 
@@ -178,6 +178,7 @@ The [community directory](/packs/directory/) lists packs hosted elsewhere; it ne
 ## Downloads and credentials
 
 - Downloads use HTTPS only and are checked against the operating system's trusted certificates. A download follows at most 5 redirects, and only to HTTPS.
+- The HTTPS client, rustls with aws-lc-rs, prefers the hybrid post-quantum key exchange X25519MLKEM768. Hosts that support it, such as cuilo.dev, dl.cuilo.dev and GitHub's release downloads, agree on it, and others fall back to X25519. The certificates that prove a host's identity are still classical.
 - Archives are read in memory and never unpacked onto disk. Only regular files are read, so links inside an archive are skipped. An archive may hold up to 20,000 entries and 64 MB of files.
 - Credentials come from your user config, never from the project config, so a cloned project cannot send your tokens elsewhere. The config stores only the name of the environment variable that holds the token.
 - A token goes only to its own host, never to a host a download redirects to.
@@ -200,38 +201,48 @@ Text from packs, projects and other programs is escaped before cuilo prints it. 
 
 ## Install integrity
 
-Every channel installs the same binaries, built and attested by GitHub Actions:
+Every channel but cargo installs the same binaries, built and attested by GitHub Actions; `cargo install` builds cuilo from source:
 
-| Channel                       | What checks it                                          |
-| ----------------------------- | ------------------------------------------------------- |
-| npm, pnpm, bun, yarn          | Lockfile integrity, npm provenance                      |
-| Install script (macOS, Linux) | SHA-256, and the signature when `minisign` is installed |
-| Install script (Windows)      | SHA-256, and the signature when `minisign` is installed |
-| Homebrew                      | The formula's SHA-256                                   |
-| cargo                         | The signature (`cargo binstall`), crates.io checksums   |
+| Channel                       | What checks it                                                          |
+| ----------------------------- | ----------------------------------------------------------------------- |
+| npm, pnpm, bun, yarn          | Lockfile integrity, npm provenance                                      |
+| Install script (macOS, Linux) | SHA-256, and the ML-DSA-87 signature when OpenSSL 3.5 or later is there |
+| Install script (Windows)      | SHA-256, and the ML-DSA-87 signature when OpenSSL 3.5 or later is there |
+| Homebrew                      | The formula's SHA-256                                                   |
+| cargo                         | crates.io checksums                                                     |
 
 - The npm package has no dependencies and runs nothing at install time.
-- The install scripts download over HTTPS only and follow no redirects. `install.sh` also requires TLS 1.2 or newer. `CUILO_REQUIRE_SIGNATURE=1` makes them refuse to install unless `minisign` checks the signature.
-- `cuilo upgrade` and automatic updates replace only copies the install script made. They replace the binary only when the release's `SHA256SUMS` carries a valid signature by the release key built into cuilo, and the binary matches its signed checksum. Automatic updates never move to an older release, and `cuilo upgrade` does only with `--version`.
+- The install scripts download over HTTPS only and follow no redirects. `install.sh` also requires TLS 1.2 or newer. They check the binary's ML-DSA-87 signature with OpenSSL 3.5 or later: `CUILO_OPENSSL` when set, else `openssl` on `PATH` when it can, else Homebrew's `openssl@3`, or Git for Windows' own on Windows. macOS's own `openssl` is LibreSSL, which can't. Without one, they check the SHA-256 only and say so on their last line; `CUILO_REQUIRE_SIGNATURE=1` makes them refuse to install instead.
+- `cuilo upgrade` and automatic updates replace only copies the install script made. They replace the binary only when `SHA256SUMS.sig` is a valid signature of the release's `SHA256SUMS` by the release key built into cuilo, and the binary matches its signed checksum. Automatic updates never move to an older release, and `cuilo upgrade` does only with `--version`.
 - For other global installs, `cuilo upgrade` runs the package manager that installed them, as a program with fixed arguments and never through a shell, and that package manager checks the download. It runs nothing for a copy from a one-off runner such as `npx`, or one in a project's `node_modules`. Automatic updates never run a package manager.
 - cuilo tells a global install by the folder its binary is in, and folder names can mislead. So before it runs a package manager, it asks that package manager where it installs: `npm root -g`, `pnpm root -g`, `bun pm bin -g`, `yarn global dir` or `brew --cellar`, and for cargo `CARGO_INSTALL_ROOT`, `CARGO_HOME` or `~/.cargo`. A copy outside that folder, such as one in a project folder named `yarn/global`, counts as the project's: `cuilo upgrade` says why and prints the command instead of running it.
 - The package manager runs in your cuilo cache folder, or your home folder when there is none, never in the folder you run `cuilo upgrade` from. So a cloned project's config, such as Yarn's `yarnPath`, a Cargo alias or `rust-toolchain.toml`, cannot steer it. On Windows, cuilo starts only a program it finds in an absolute `PATH` folder, never one in the current folder or next to cuilo.
-- `cargo binstall` never installs QuickInstall's builds, which the release key did not sign. cuilo's crate turns that fallback off, and `cuilo upgrade` also passes `--disable-strategies quick-install`.
+- For a cargo install, `cuilo upgrade` runs `cargo install cuilo --locked --version <version>`, which builds from source and checks crates.io's checksums.
 - The daily update check only reads which version is newest, from the download host and from GitHub. `updates = "off"` in your user config, or `CUILO_UPDATES=off`, turns it off.
-- Each signature names its version and file, so a signature cannot be reused for another file or version.
+- Each signature's comment, which the signature covers, names its version and file, `cuilo <version> <file>`, or `cuilo <version>` for `SHA256SUMS`, so a signature cannot be reused for another file or version.
 - The file that names the newest release is not signed, so a stable cuilo refuses a pre-release named there. Only `--version` moves a stable copy to a pre-release.
 - Whoever controls the download host could still name an older release, so updates stop, or a signed release that is not the newest. So before cuilo moves a copy without `--version`, it checks that file against GitHub's releases of `TuentyFaiv/cuilo`, with no token. The stable channel must name the release GitHub marks as latest. The pre-release channel must name the highest version among GitHub's 10 newest releases that are not drafts. When the two disagree about a newer release, cuilo stays where it is and names both, for example `cuilo stays at 2.0.0: dl.cuilo.dev/latest names 2.1.0, but GitHub's newest stable release is 2.0.5.` While GitHub only has a newer release than the file names, as it does while a release is published, the background check names both only once that has lasted a day.
 - When GitHub can't be reached, or refuses because its limit of 60 requests an hour without a token is used up, nothing moves: automatic updates install nothing and print why, and `cuilo upgrade` stops with an error. `cuilo upgrade --version <version>` still works, because you choose the version.
 - To see where a binary was built: `gh attestation verify $(command -v cuilo) --repo TuentyFaiv/cuilo`.
+- Some checks are out of cuilo's hands and stay classical: GitHub's artifact attestations and npm provenance are Sigstore signatures with ECDSA, signed git tags use classical keys, and Homebrew checks the SHA-256 that the tap's formula pins. Only cuilo's own signatures are post-quantum.
 
-Every release file is signed with this minisign key:
-
-```text
-RWTFcgVmt+E7Xi77vi6Q/Yu68TJDTsBTKYHqOmyjSOY4VCgpEFCwl+dK
-```
+Every release file, the binaries, `SHA256SUMS`, `install.sh` and `install.ps1`, is signed with cuilo's release key, an ML-DSA-87 key, in a file beside it: its name with `.sig` added, such as `install.sh.sig`. The public key is in [`crates/cuilo/release-key.pub`](https://github.com/TuentyFaiv/cuilo/blob/main/crates/cuilo/release-key.pub), cuilo.dev serves it for OpenSSL as [`release-key.pem`](/release-key.pem), and [Install](/install/#what-each-channel-checks) shows its key id.
 
 :::note[The limit]
-The checksums come from the same host as the binaries, so on their own they only catch a corrupted download. The signature and the attestation are what show a release came from cuilo's release workflow. The first `curl … | sh` trusts the download host over HTTPS, as rustup, Bun and Deno do. For more, download `install.sh` and `install.sh.minisig`, check them with `minisign -V -P <key> -m install.sh`, and run the script with `CUILO_REQUIRE_SIGNATURE=1`. Windows and macOS binaries are not code-signed with Authenticode or Apple notarization yet.
+The checksums come from the same host as the binaries, so on their own they only catch a corrupted download. The signature and the attestation are what show a release came from cuilo's release workflow. The first `curl … | sh` trusts the download host over HTTPS, as rustup, Bun and Deno do. For more, check `install.sh` with its signature and OpenSSL 3.5 or later before you run it, and run it with `CUILO_REQUIRE_SIGNATURE=1`:
+
+```sh
+curl --proto '=https' --tlsv1.2 -fsSLO https://dl.cuilo.dev/install.sh
+curl --proto '=https' --tlsv1.2 -fsSLO https://dl.cuilo.dev/install.sh.sig
+curl --proto '=https' --tlsv1.2 -fsSLO https://cuilo.dev/release-key.pem
+head -n 3 install.sh.sig > message && cat install.sh >> message
+sed -n 4p install.sh.sig | cut -c 11- | openssl base64 -d -A > signature
+openssl pkeyutl -verify -pubin -inkey release-key.pem -rawin -in message -sigfile signature
+sed -n 3p install.sh.sig   # comment cuilo <version> install.sh
+CUILO_REQUIRE_SIGNATURE=1 sh install.sh
+```
+
+OpenSSL prints `Signature Verified Successfully`. Windows and macOS binaries are not code-signed with Authenticode or Apple notarization yet.
 :::
 
 See [Install](/install/).

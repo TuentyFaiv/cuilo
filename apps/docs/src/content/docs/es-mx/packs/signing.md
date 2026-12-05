@@ -1,57 +1,75 @@
 ---
 
 title: Firma un pack
-description: Firma packs con minisign, confía en llaves y revócalas, exige atestaciones de GitHub, y mira cómo cuilo.lock ata las versiones posteriores a la misma llave y el mismo repositorio.
+description: Firma packs con llaves poscuánticas ML-DSA-87, confía en llaves y revócalas por su id de llave, exige atestaciones de GitHub, y mira cómo cuilo.lock ata las versiones posteriores a la misma llave y el mismo repositorio.
 ---
 
-Un pack puede llevar una firma de [minisign](https://jedisct1.github.io/minisign/) en `pack.minisig`, en su raíz. La firma cubre una línea de texto con el nombre, la versión y el digest del pack, así que demuestra quién publicó exactamente estos archivos. Los packs oficiales vienen dentro de cuilo y no necesitan firma.
+Un pack puede llevar una firma en `pack.sig`, en su raíz. cuilo firma con ML-DSA-87 (NIST FIPS 204), un algoritmo de firma poscuántico. La firma cubre una línea de texto con el nombre, la versión y el digest del pack, así que demuestra quién publicó exactamente estos archivos. Los packs oficiales vienen dentro de cuilo y no necesitan firma.
 
-`cuilo pack keygen` y `cuilo pack build --sign` crean la llave y la firma por ti, junto al tarball que construyen; consulta [Publica un pack](/es-mx/packs/publish/). Los pasos de abajo hacen lo mismo a mano, para un pack que publicas como carpeta o como tag de git.
+`cuilo pack keygen` y `cuilo pack build --sign` crean la llave y la firma por ti, junto al tarball que construyen; consulta [Publica un pack](/es-mx/packs/publish/). Los pasos de abajo firman, con `cuilo pack sign`, un pack que publicas como tag de git.
 
 ## Firma un pack
 
-1. Crea un par de llaves una sola vez, y deja la llave secreta fuera del pack:
+1. Crea un par de llaves una sola vez:
 
    ```sh
-   minisign -G -p acme.pub -s acme.key
+   cuilo pack keygen
    ```
 
-   La segunda línea de `acme.pub` es la llave pública, por ejemplo `RWQ…`. La primera línea indica el id de la llave, de 16 dígitos hexadecimales.
+   Escribe la llave secreta, `pack.key`, y la pública, `pack.pub`, en la carpeta `keys` de tu carpeta de configuración de cuilo, nunca dentro de un pack, e imprime el id de llave, de 64 dígitos hexadecimales. Consulta [Crea una llave de firma](/es-mx/packs/publish/#crea-una-llave-de-firma).
 
-2. Obtén el digest del pack:
-
-   ```sh
-   cuilo pack add ./my-pack --json
-   ```
-
-   La salida tiene un campo `digest`, por ejemplo `"digest": "sha256:78bc34d94a9b0207331fe92275cbfa9895eaf5d88425e6bb961af16ccc3a27e6"`. Es el SHA-256 de todos los archivos del pack excepto `pack.minisig`, así que agregar la firma no lo cambia.
-
-3. Escribe el mensaje `cuilo pack <name> <version> <digest>`, con un salto de línea al final, y fírmalo dentro del pack. Usa el nombre, la versión y el digest completo de tu pack:
+2. Firma el pack, en la carpeta del pack, y luego haz commit de `pack.sig` y ponle un tag a ese commit:
 
    ```sh
-   printf 'cuilo pack acme-ui 0.1.1 %s\n' "sha256:78bc34d94a9b0207331fe92275cbfa9895eaf5d88425e6bb961af16ccc3a27e6" > message.txt
-   minisign -S -s acme.key -m message.txt -x my-pack/pack.minisig
-   ```
-
-4. Agrega la llave pública a `signing.keys` en tu configuración de usuario, como se muestra en [llaves de confianza](#llaves-de-confianza), y vuelve a cargar el pack para comprobarlo:
-
-   ```sh
-   cuilo pack add ./my-pack
+   cuilo pack sign
    ```
 
    ```text
-   Loaded acme-ui 0.1.1 from path:./my-pack (signed by key 1C507A396C8260A0)
+   Signed acme-ui 0.1.1 with the key 9e8ac644550e5835eb4e92c32ac31829b84c7181ceac788485c76b001b4fa364
+     signature  pack.sig
+     digest     sha256:78bc34d94a9b0207331fe92275cbfa9895eaf5d88425e6bb961af16ccc3a27e6  (what cuilo.lock pins)
+
+   Commit `pack.sig` and tag that commit; a `gh:` or `git:` source of the tag loads it signed.
    ```
 
-Firma los mismos archivos que publicas. El digest cubre todos los archivos que cuilo carga del origen, así que firma desde un checkout limpio, sin resultados de compilación ni otros archivos sin seguimiento en la carpeta del pack. Después de publicar, `cuilo pack add <source>` debería mostrar tu llave.
+   Revisa el pack como lo hace `cuilo pack build` y firma con la llave que creó `pack keygen`; `--key` nombra otra, por su archivo o su nombre. La firma cubre la línea `cuilo pack <name> <version> <digest>`, no los bytes de los archivos. El digest es el SHA-256 de todos los archivos de la carpeta excepto las entradas de su raíz cuyo nombre empieza con `.`, como `.github/` y `.gitignore`, la carpeta `dist` y `pack.sig`, que es lo que contienen un origen `gh:` o `git:` del tag y el tarball de la versión.
+
+3. Agrega el id de llave a `signing.keys` en tu configuración de usuario, como se muestra en [llaves de confianza](#llaves-de-confianza), sube el tag y carga el pack desde él para comprobarlo:
+
+   ```sh
+   cuilo pack add gh:acme/acme-ui@v0.1.1
+   ```
+
+   ```text
+   Loaded acme-ui 0.1.1 from gh:acme/acme-ui@v0.1.1 (signed by key 9e8ac644550e5835eb4e92c32ac31829b84c7181ceac788485c76b001b4fa364)
+   ```
+
+Una carpeta en tu máquina carga con todos sus archivos excepto `.git` y `.DS_Store`, así que `pack.sig` solo coincide con ella cuando la carpeta no tiene nada de lo que un tag deja fuera, como `.gitignore` o `dist`; `cuilo pack sign` nombra lo que tiene, y también puedes [probar el tarball](/es-mx/packs/publish/#prueba-el-tarball).
+
+Firma los mismos archivos que publicas: construye desde un checkout limpio del commit al que le pones el tag, sin archivos sin seguimiento en la carpeta del pack. Después de publicar, `cuilo pack add <source>` debería mostrar tu llave.
 
 :::caution
-El mensaje tiene que terminar con un salto de línea. cuilo también rechaza las firmas con el formato antiguo, hechas con `minisign -S -l`. En los dos casos falla con `the signature by key … does not match its files`.
+Una firma nombra la versión y el digest del pack. Después de cambiar un archivo o la versión, vuelve a correr `cuilo pack sign`. Una firma vieja falla con `the signature by key … does not match its files`.
 :::
 
 ## Firmas junto a un tarball
 
-Un origen `.tar.gz` o `.tgz` puede llevar su firma en un archivo aparte, con su nombre más `.minisig`: `acme-ui-0.1.0.tar.gz.minisig` junto a un tarball en tu máquina, o la URL del tarball con `.minisig` agregado a su ruta para un tarball por HTTPS, que cuilo descarga con las mismas credenciales. Firma la misma línea que `pack.minisig`, que gana cuando el archivo comprimido trae uno. Un archivo ahí que no es una firma de minisign, como la página de error de un servidor, cuenta como sin firma. `cuilo pack build --sign` escribe este archivo.
+Un origen `.tar.gz` o `.tgz` puede llevar su firma en un archivo aparte, con su nombre más `.sig`: `acme-ui-0.1.0.tar.gz.sig` junto a un tarball en tu máquina, o la URL del tarball con `.sig` agregado a su ruta para un tarball por HTTPS, que cuilo descarga con las mismas credenciales. Firma la misma línea que `pack.sig`, que gana cuando el archivo comprimido trae uno. Un archivo ahí que no es una firma de cuilo, como la página de error de un servidor, cuenta como sin firma. `cuilo pack build --sign` escribe este archivo.
+
+## El archivo de firma
+
+Un archivo de firma tiene cuatro líneas de texto, de unos 9.7 KB:
+
+```text
+cuilo signature 1
+key ml-dsa-87:LlZKXBta27a814pq5Lwv15jIwxbJ…
+comment cuilo pack acme-ui 0.1.1 sha256:78bc34d94a9b0207331fe92275cbfa9895eaf5d88425e6bb961af16ccc3a27e6
+signature /lI6LMwnmd01z6BR+/DIoqzBVxsUoaUY…
+```
+
+- `key` es la llave pública que hizo la firma. cuilo calcula su id de llave, revisa que confíes en ese id y que no esté revocado, y solo entonces revisa la firma.
+- `comment` es una línea que la firma también cubre. Para un pack es `cuilo pack <name> <version> <digest>`, el digest que fija `cuilo.lock`, así que una firma no se puede mover a otro pack, a otra versión ni a otros archivos.
+- `signature` es la firma ML-DSA-87, en base64, de las primeras tres líneas, cada una con su salto de línea, seguidas del archivo firmado. La firma de un pack no firma ningún archivo después de ellas, porque su comentario ya lleva el digest.
 
 ## Llaves de confianza
 
@@ -59,73 +77,69 @@ Las firmas se comparan con las llaves de tu [configuración de usuario](/es-mx/r
 
 ```toml
 [signing]
-require = true                 # refuse unsigned packs and packs signed by keys you have not trusted
-keys = { acme = "RWQ…" }       # minisign public keys, by a name you choose
-revoked = ["1C3B7AE36BE79191"] # key ids refused even when the signature is valid
+require = true  # refuse unsigned packs and packs signed by keys you have not trusted
+keys = { acme = "9e8ac644550e5835eb4e92c32ac31829b84c7181ceac788485c76b001b4fa364" }  # key ids, by a name you choose
+revoked = ["0a9854e7098d4399d04e78a939b38ba1bc445457935a72fe57e054ad0cac1c7b"]  # key ids refused even when the signature is valid
+```
+
+Confías en una llave por su id de llave, nunca por su llave pública: el SHA-256 de la única línea de su archivo `.pub`, sin el salto de línea, en 64 dígitos hexadecimales, como lo imprimen `cuilo pack keygen` y `cuilo pack build --sign`. No importan las mayúsculas o minúsculas. Cada firma lleva su llave pública, y cuilo calcula el id a partir de ella. Cualquier otra cosa, como una llave o un id de llave de 16 dígitos de cuilo 2.0.0-alpha.2 o anterior, se rechaza:
+
+```text
+error: `signing.keys.acme` is `1C507A396C8260A0`, not a key id: the 64 hex digits `cuilo pack keygen` prints
 ```
 
 Qué pasa con un pack de cualquier origen que no sea el propio cuilo:
 
 | El pack                                                  | `require = false` (por defecto) | `require = true`   |
 | -------------------------------------------------------- | ------------------------------- | ------------------ |
-| No tiene `pack.minisig`                                  | Carga como no firmado           | Se rechaza         |
+| No tiene `pack.sig`                                      | Carga como no firmado           | Se rechaza         |
 | Está firmado por una llave que no está en `signing.keys` | Carga como no firmado           | Se rechaza         |
 | Está firmado por una llave de confianza y coincide       | Carga como firmado              | Carga como firmado |
 | Está firmado por una llave de confianza y no coincide    | Se rechaza                      | Se rechaza         |
 | Está firmado por una llave revocada                      | Se rechaza                      | Se rechaza         |
-| Tiene un `pack.minisig` que no es una firma              | Se rechaza                      | Se rechaza         |
+| Tiene un `pack.sig` que no es una firma de cuilo         | Se rechaza                      | Se rechaza         |
 
 Un pack de un [espacio de nombres escrito con `@*`](/es-mx/packs/sources/#espacio-de-nombres) se rechaza en las dos primeras filas aunque `require = false`, porque cuilo elige entre los tags de ese repositorio.
 
-`cuilo pack add` indica qué caso aplica, por ejemplo `(signed by key 1C507A396C8260A0)` o `(not signed by a trusted key)`. Los rechazos dicen:
+`cuilo pack add` indica qué caso aplica, por ejemplo `(signed by key 9e8ac644550e5835eb4e92c32ac31829b84c7181ceac788485c76b001b4fa364)` o `(not signed by a trusted key)`. Los rechazos dicen:
 
 ```text
 error: pack `acme-ui` is not signed, and your user config requires signed packs
-error: pack `acme-ui`: signed by key 1C507A396C8260A0, which you have not trusted; add it to `signing.keys` in your user config
-error: pack `acme-ui`: the signature by key 1C507A396C8260A0 does not match its files
-error: pack `acme-ui`: signed by key 1C507A396C8260A0, which is revoked
+error: pack `acme-ui`: signed by key 9e8ac644550e5835eb4e92c32ac31829b84c7181ceac788485c76b001b4fa364, which you have not trusted; add it to `signing.keys` in your user config
+error: pack `acme-ui`: the signature by key 9e8ac644550e5835eb4e92c32ac31829b84c7181ceac788485c76b001b4fa364 does not match its files
+error: pack `acme-ui`: signed by key 9e8ac644550e5835eb4e92c32ac31829b84c7181ceac788485c76b001b4fa364, which is revoked
 ```
 
 ## Qué registra el lockfile
 
-Cuando aplicas un plan de un pack firmado, `cuilo.lock` registra la llave pública completa que lo firmó, no solo su id:
+Cuando aplicas un plan de un pack firmado, `cuilo.lock` registra el id de la llave que lo firmó. Un id de llave es el SHA-256 de la llave pública completa, así que nombra exactamente una llave:
 
 ```toml
 [[pack]]
 name = "acme-ui"
 version = "0.1.1"
-source = "path:./my-pack"
+source = "gh:acme/acme-ui@v0.1.1"
 digest = "sha256:78bc34d94a9b0207331fe92275cbfa9895eaf5d88425e6bb961af16ccc3a27e6"
-signer = "RWSgYIJsOXpQHOL1uk5LU0m+qUBC+rigrbwDQeehQZgEH6eReZqpmZ9w"
+signer = "9e8ac644550e5835eb4e92c32ac31829b84c7181ceac788485c76b001b4fa364"
 ```
 
 A partir de ahí, `cuilo add`, `cuilo adopt` y `cuilo update` solo aceptan ese pack cuando lo firmó la misma llave. Una versión posterior firmada por otra llave se rechaza, aunque confíes en las dos, y lo mismo pasa con una versión que no tiene una firma de confianza:
 
 ```text
-error: pack `acme-ui` was signed by the key RWSgYIJs…, but this version is signed by the key RWTv1kuB…
-error: pack `acme-ui` was signed by the key RWSgYIJs…, but this version is not signed by a trusted key
+error: pack `acme-ui` was signed by the key 9e8ac644…, but this version is signed by the key 82a7be40…
+error: pack `acme-ui` was signed by the key 9e8ac644…, but this version is not signed by a trusted key
 ```
 
 Un pack fijado sin firmante sí puede pasar a una versión firmada. Consulta la [referencia del lockfile](/es-mx/reference/lockfile/).
 
-## Llaves que comparten id
-
-Una firma identifica su llave solo por el id de 8 bytes, y cualquier llave puede llevar cualquier id. Por eso el lockfile registra la llave completa. Por la misma razón, dos llaves de confianza con el mismo id son un error de configuración, y cualquier comando que abre un proyecto se detiene con:
-
-```text
-error: `signing.keys.other` and `signing.keys.acme` are different keys with the same key id 4F16435DED533568; keep only the one you meant to trust
-```
-
-La misma llave con dos nombres no es problema.
-
 ## Revoca una llave
 
-Agrega su id, tal como lo muestra minisign, a `signing.revoked` en tu configuración de usuario. No importan las mayúsculas o minúsculas. Desde ese momento, cuilo rechaza todos los packs firmados con esa llave, aunque confíes en ella y la firma sea válida.
+Agrega su id de llave a `signing.revoked` en tu configuración de usuario. No importan las mayúsculas o minúsculas. Desde ese momento, cuilo rechaza todos los packs firmados con esa llave, aunque confíes en ella y la firma sea válida.
 
 cuilo también rechaza todas las llaves que revoca el proyecto cuilo, de dos listas:
 
 - **La lista integrada.** Cada build trae la lista tal como estaba cuando se hizo, y siempre la aplica, también sin conexión.
-- **La lista publicada.** La primera vez que un comando carga un pack firmado que no es oficial, cuilo descarga `https://dl.cuilo.dev/revoked-keys.txt` y su firma, `revoked-keys.txt.minisig`, como mucho una vez al día. Guarda en su carpeta de caché la lista más reciente que se verifica, con cuándo la descargó, y también la aplica.
+- **La lista publicada.** La primera vez que un comando carga un pack firmado que no es oficial, cuilo descarga `https://dl.cuilo.dev/revoked-keys.txt` y su firma, `revoked-keys.txt.sig`, como mucho una vez al día. Guarda en su carpeta de caché la lista más reciente que se verifica, con cuándo la descargó, y también la aplica.
 
 Una lista descargada solo cuenta si la firma la llave de las versiones de cuilo, la que firma el `SHA256SUMS` de cada versión, con el comentario firmado `cuilo revoked-keys <serial> <AAAA-MM-DD>`: su número de serie y el día en que se firmó, en UTC, escritos justo así. Las listas se ordenan por número de serie y luego por ese día. Una lista descargada reemplaza la copia de cuilo solo si no es anterior a la copia y sigue revocando todas las llaves que revoca la copia. Tampoco puede retroceder respecto a la lista integrada, así que una lista anterior se rechaza incluso sin copia. Así, nadie que pueda servir archivos en lugar de `dl.cuilo.dev`, o escribir en la carpeta de caché de cuilo, puede deshacer una revocación con una lista firmada anterior. cuilo ignora cualquier otra descarga, conserva su copia y advierte:
 
@@ -133,7 +147,7 @@ Una lista descargada solo cuenta si la firma la llave de las versiones de cuilo,
 warning: the list of revoked signing keys downloaded from https://dl.cuilo.dev/revoked-keys.txt does not verify with the cuilo release key (its signature does not match it), so cuilo ignored it and keeps checking packs against its copy, serial 3, downloaded 2 days ago, and the list built into it
 warning: the list of revoked signing keys downloaded from https://dl.cuilo.dev/revoked-keys.txt has serial 2, lower than serial 3 that cuilo already has, so cuilo ignored it: an older list could take back a revocation
 warning: the list of revoked signing keys downloaded from https://dl.cuilo.dev/revoked-keys.txt has serial 1, lower than serial 2 of the list built into cuilo, so cuilo ignored it: an older list could take back a revocation
-warning: the list of revoked signing keys downloaded from https://dl.cuilo.dev/revoked-keys.txt, serial 4, leaves out 1C3B7AE36BE79191 that serial 3 revokes, so cuilo ignored it: a revoked key stays revoked
+warning: the list of revoked signing keys downloaded from https://dl.cuilo.dev/revoked-keys.txt, serial 4, leaves out 0a9854e7098d4399d04e78a939b38ba1bc445457935a72fe57e054ad0cac1c7b that serial 3 revokes, so cuilo ignored it: a revoked key stays revoked
 warning: the list of revoked signing keys downloaded from https://dl.cuilo.dev/revoked-keys.txt, serial 3, was signed on 2026-11-01, before cuilo's copy of that serial, signed on 2026-11-28, so cuilo ignored it and keeps checking packs against its copy
 ```
 
@@ -159,14 +173,14 @@ warning: `/Users/you/Library/Caches/cuilo/revoked-keys-ffe33f07674b03d6.json` sa
 
 Dos comandos de cuilo que actualizan la lista al mismo tiempo nunca devuelven una anterior: cada uno conserva la más reciente entre la suya y la que escribió el otro. `cuilo mcp --read-only` solo lee la copia en caché. En `cuilo mcp` y `cuilo rpc`, estas advertencias llegan con la respuesta como sus `notes`, en lugar de en stderr, para que el agente te las cuente.
 
-[`CUILO_REVOCATIONS_URL` y `CUILO_REVOCATIONS_KEY`](/es-mx/reference/environment/) agregan otra lista, como la de un espejo o la de tu equipo. cuilo la descarga y la guarda aparte, junto a la oficial, que sigue descargando: la otra lista solo puede agregar llaves revocadas, nunca quitar las de la oficial. cuilo lee ambas del entorno en el que se inicia, nunca de los archivos del proyecto que lee. Las define quien inicia cuilo, incluida la [configuración MCP](/es-mx/agents/mcp/#el-entorno-del-servidor) de un agente, y esa configuración también elige el comando, así que solo ejecuta servidores MCP en los que confíes.
+[`CUILO_REVOCATIONS_URL` y `CUILO_REVOCATIONS_KEY`](/es-mx/reference/environment/) agregan otra lista, como la de un espejo o la de tu equipo, firmada con la llave cuyo id de llave tiene `CUILO_REVOCATIONS_KEY`, o si no, con la llave de las versiones de cuilo. cuilo la descarga y la guarda aparte, junto a la oficial, que sigue descargando: la otra lista solo puede agregar llaves revocadas, nunca quitar las de la oficial. cuilo lee ambas del entorno en el que se inicia, nunca de los archivos del proyecto que lee. Las define quien inicia cuilo, incluida la [configuración MCP](/es-mx/agents/mcp/#el-entorno-del-servidor) de un agente, y esa configuración también elige el comando, así que solo ejecuta servidores MCP en los que confíes.
 
-La lista es texto plano. `#` empieza un comentario, la primera otra línea es `serial <N>`, un número entero mayor que 0 sin ceros a la izquierda, y cada una de las demás es un id de llave, de 16 dígitos hexadecimales:
+La lista es texto plano. `#` empieza un comentario, la primera otra línea es `serial <N>`, un número entero mayor que 0 sin ceros a la izquierda, y cada una de las demás es un id de llave, de 64 dígitos hexadecimales:
 
 ```text
 # Keys the cuilo project revokes.
 serial 3
-1C3B7AE36BE79191 # leaked
+0a9854e7098d4399d04e78a939b38ba1bc445457935a72fe57e054ad0cac1c7b # leaked
 ```
 
 ## Exige atestaciones de GitHub

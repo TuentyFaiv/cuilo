@@ -49,7 +49,7 @@ Which tiers load:
 `cuilo.lock` records the tarball and the listed key. Later commands verify that pack with the key while the directory lists the pack with it, so a pack the directory removes, or lists with another key, stops loading:
 
 ```text
-error: pack `acme-ui` was signed by the key RWSgYIJs…, but this version is not signed by a trusted key
+error: pack `acme-ui` was signed by the key 9e8ac644…, but this version is not signed by a trusted key
 ```
 
 cuilo keeps the index it downloads in its cache for an hour, and uses a copy up to a week old when the directory cannot be reached. Each index URL has its own copy, so an index read from `CUILO_DIRECTORY_URL` never stands in for the community directory's.
@@ -66,7 +66,7 @@ cuilo keeps the index it downloads in its cache for an hour, and uses a copy up 
    cuilo pack publish --list
    ```
 
-   After creating the release, cuilo opens a pull request on the directory from your fork of it, with `gh`. It shows the listing file and the branch before it asks `Publish this release and open the listing pull request?`. A new listing names you as its maintainer, the pack's `description` and `license`, your key and your repository; an existing listing keeps its fields and gets the new tarball when it lists tarballs. A listing of your repository needs no pull request for later versions: the directory finds new tags itself, once a day.
+   After creating the release, cuilo opens a pull request on the directory from your fork of it, with `gh`. It shows the listing file and the branch before it asks `Publish this release and open the listing pull request?`. A new listing names you as its maintainer, the pack's `description` and `license`, your key id and your repository; an existing listing keeps its fields and gets the new tarball when it lists tarballs. A listing of your repository needs no pull request for later versions: the directory finds new tags itself, once a day.
 
 3. Wait for the check. A pull request that passes every automatic check merges on its own and makes the pack Signed. One that needs the maintainer's review, such as a new key, waits for them.
 
@@ -83,7 +83,7 @@ description = "Cards and forms for Svelte and React."
 homepage = "https://github.com/acme/packs"
 license = "MIT"
 maintainers = ["acme-dev"]
-signer = "RWR+JpQWOsDdh5jvVZ1TNX7cY4B1DD82g6Nzhk1Jlfw8/hXu6g40gZce"
+signer = "9e8ac644550e5835eb4e92c32ac31829b84c7181ceac788485c76b001b4fa364"
 
 [source]
 github = "acme/packs"
@@ -91,7 +91,8 @@ github = "acme/packs"
 ```
 
 - `namespace` is the GitHub user or organization that publishes the pack, in lowercase, and `name` is the pack's name in `pack.toml`. No two listings may use the same pack name, and none may use `ui` or `backend`.
-- `source.github` reads every version tag of the repository, named as `cuilo pack publish` names them (`v1.2.0`, or `ui/v1.2.0` for `packs/ui`), and loads the tarball and `.minisig` of that tag's release. Instead, `source.tarballs` lists `https://` tarballs, one per version, each with its signature at the same URL plus `.minisig`.
+- `signer` is the key id of the key that signs every version, the 64 lowercase hex digits `cuilo pack keygen` prints.
+- `source.github` reads every version tag of the repository, named as `cuilo pack publish` names them (`v1.2.0`, or `ui/v1.2.0` for `packs/ui`), and loads the tarball and `.sig` of that tag's release. Instead, `source.tarballs` lists `https://` tarballs, one per version, each with its signature at the same URL plus `.sig`.
 - Derived data, such as the pieces, stacks and versions, comes from the packs themselves and never from the listing.
 - Text is plain: at most 300 characters, no control or invisible characters, and no `<` before a letter, `/`, `!` or `?`, so no listing can carry markup into cuilo.dev or a terminal. The same holds for the descriptions in your `pack.toml` and `piece.toml`.
 

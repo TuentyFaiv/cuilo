@@ -17,7 +17,7 @@ schema_version = 1
 
 [packs]
 sources = ["official:", "@acme", "gh:acme/*"]
-signers = ["RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3"]
+signers = ["9e8ac644550e5835eb4e92c32ac31829b84c7181ceac788485c76b001b4fa364"]
 licenses = ["MIT", "Apache-2.0"]
 
 [permissions]
@@ -62,7 +62,7 @@ cuilo no descarga nada de un origen que la lista deja fuera. Eso aplica a `cuilo
 
 ### Firmantes
 
-`packs.signers` lista llaves públicas de minisign. Todos los packs, salvo los oficiales, deben traer una firma válida de una de ellas. cuilo revisa las firmas de estas llaves aunque tu [configuración de usuario](/es-mx/reference/user-config/#signing) no confíe en ellas, y sigue rechazando las llaves revocadas. Consulta [Firma un pack](/es-mx/packs/signing/).
+`packs.signers` lista ids de llave, los 64 dígitos hexadecimales que imprime `cuilo pack keygen`. Todos los packs, salvo los oficiales, deben traer una firma válida de una de esas llaves. cuilo revisa las firmas de estas llaves aunque tu [configuración de usuario](/es-mx/reference/user-config/#signing) no confíe en ellas, y sigue rechazando las llaves revocadas. Consulta [Firma un pack](/es-mx/packs/signing/).
 
 ### Licencias
 
@@ -171,7 +171,7 @@ Una entrada se rechaza cuando nada de lo que permite puede pasar la regla de la 
 | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `permissions.patches`, `.dependencies` o `.migrations` en `true` | la pone en `false`                                                                                                                         |
 | `packs.reviewed_only = false` o `packs.attestations = false`     | la pone en `true`                                                                                                                          |
-| una llave en `packs.signers`                                     | lista `packs.signers` sin esa llave                                                                                                        |
+| un id de llave en `packs.signers`                                | lista `packs.signers` sin ese id de llave                                                                                                  |
 | una licencia en `packs.licenses`                                 | lista `packs.licenses` sin esa licencia y esa excepción: `Apache-2.0` no es `Apache-2.0 WITH LLVM-exception`                               |
 | un glob en `permissions.write`                                   | solo lista globs que no coinciden con ninguna de sus rutas, como `docs/**` bajo `["src/**"]`                                               |
 | un tipo u origen en `packs.sources`, como `git:` o `gh:other/*`  | no lista ninguna entrada que coincida con uno de sus orígenes ni un espacio de nombres que apunte a uno, como `["official:", "gh:acme/*"]` |

@@ -9,7 +9,7 @@ editUrl: false
 
 `pack.toml`: a pack's name, version and permissions.
 
-Editors can complete and check this file with its JSON Schema, [`pack.schema.json`](https://cuilo.dev/schemas/v2.0.0-alpha.2/pack.schema.json). `cuilo pack capture` starts the manifests it writes with `#:schema https://cuilo.dev/schemas/v2.0.0-alpha.2/pack.schema.json`, which Taplo (Even Better TOML) and Tombi read; add that line to the manifests you write yourself. Other versions are listed in [JSON Schemas](/reference/schemas/).
+Editors can complete and check this file with its JSON Schema, [`pack.schema.json`](https://cuilo.dev/schemas/v2.0.0-beta.0/pack.schema.json). `cuilo pack capture` starts the manifests it writes with `#:schema https://cuilo.dev/schemas/v2.0.0-beta.0/pack.schema.json`, which Taplo (Even Better TOML) and Tombi read; add that line to the manifests you write yourself. Other versions are listed in [JSON Schemas](/reference/schemas/).
 
 ## Fields
 

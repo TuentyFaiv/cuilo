@@ -1,4 +1,4 @@
-//! `pack keygen`: minisign key pairs for signing packs, the secret key encrypted with a password, and opening them
+//! `pack keygen`: ML-DSA-87 key pairs for signing packs, the secret key encrypted with a password, and opening them
 //! again for `pack build --sign`.
 
 use std::fs;
@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, anyhow, bail};
 use cuilo_core::UserConfig;
 use cuilo_core::model::Name;
-use minisign::{KeyPair, PublicKey, SecretKey};
+use cuilo_packs::signing::{KeyError, PublicKey, SigningKey, is_key_id};
 use serde_json::json;
 
 use super::{Talk, absolute};
@@ -20,9 +20,6 @@ pub(super) const PASSWORD_VAR: &str = "CUILO_KEY_PASSWORD";
 
 /// The folder in cuilo's config folder that holds keys by default.
 const KEYS_DIR: &str = "keys";
-
-/// The untrusted comment of a secret key file, as `minisign -G` writes it.
-const SECRET_COMMENT: &str = "minisign encrypted secret key";
 
 /// Files and folders that mark a project or a repository; keys are never written inside one.
 const PROJECT_MARKERS: [&str; 13] = [
@@ -57,8 +54,7 @@ pub(super) fn command(args: &KeygenArgs, root: &Path, talk: Talk) -> anyhow::Res
 	let mut prompt = |question: &str| rpassword::prompt_password(question);
 	let ask: Ask<'_> = if talk.interactive { Some(&mut prompt) } else { None };
 	let pair = create(&dir, name.as_str(), std::env::var(PASSWORD_VAR).ok(), ask)?;
-	let public = pair.public.to_base64();
-	let id = cuilo_packs::signer_id(&public).unwrap_or_default();
+	let id = pair.public.id();
 	let sign_with = if default.as_deref() == Some(dir.as_path()) {
 		name.to_string()
 	} else {
@@ -67,13 +63,13 @@ pub(super) fn command(args: &KeygenArgs, root: &Path, talk: Talk) -> anyhow::Res
 	if talk.json {
 		Output::json(&json!({
 			"key_id": id,
-			"public_key": public,
+			"public_key": pair.public.to_text(),
 			"secret_key_file": pair.secret,
 			"public_key_file": pair.public_file,
 		}));
 		return Ok(());
 	}
-	println!("Created signing key {id}:");
+	println!("Created the ML-DSA-87 signing key {id}:");
 	println!(
 		"  secret key  {}  (encrypted with your password; back it up and never share it)",
 		printable_line(&pair.secret.display().to_string())
@@ -82,9 +78,8 @@ pub(super) fn command(args: &KeygenArgs, root: &Path, talk: Talk) -> anyhow::Res
 		"  public key  {}",
 		printable_line(&pair.public_file.display().to_string())
 	);
-	println!("\nPublic key: {public}");
 	println!(
-		"\nPublish the public key where users can check it, such as your pack's README. They trust it by adding it\nto their user config:\n  [signing.keys]\n  your-name = \"{public}\""
+		"\nPublish the key id where users can check it, such as your pack's README. They trust the key by adding its\nid to their user config:\n  [signing.keys]\n  your-name = \"{id}\""
 	);
 	println!(
 		"\nSign a build with:\n  cuilo pack build --sign {}",
@@ -118,22 +113,20 @@ pub(super) fn create(dir: &Path, name: &str, env: Option<String>, ask: Ask<'_>) 
 		}
 	}
 	let password = new_password(env, ask)?;
-	let pair = KeyPair::generate_encrypted_keypair(Some(password)).map_err(|error| anyhow!("{error}"))?;
-	let secret_box = pair
-		.sk
-		.to_box(Some(SECRET_COMMENT))
-		.map_err(|error| anyhow!("{error}"))?;
-	let public_box = pair.pk.to_box().map_err(|error| anyhow!("{error}"))?;
+	let key = SigningKey::generate().map_err(|error| anyhow!("could not make the key: {error}"))?;
+	let encrypted = key
+		.encrypt(&password)
+		.map_err(|error| anyhow!("could not encrypt the key: {error}"))?;
 	create_dir(dir)?;
-	write_new(&secret, &secret_box.to_bytes(), true)?;
-	if let Err(error) = write_new(&public_file, &public_box.to_bytes(), false) {
+	write_new(&secret, encrypted.as_bytes(), true)?;
+	if let Err(error) = write_new(&public_file, format!("{}\n", key.public().to_text()).as_bytes(), false) {
 		let _ = fs::remove_file(&secret);
 		return Err(error);
 	}
 	Ok(Created {
 		secret,
 		public_file,
-		public: pair.pk,
+		public: key.public().clone(),
 	})
 }
 
@@ -162,25 +155,21 @@ pub(super) fn secret_key_file(root: &Path, key: &str) -> anyhow::Result<PathBuf>
 	}
 }
 
-/// The public key with key id `id`, as minisign writes it (`RW…`): `key` itself, a `.pub` file it names or the
-/// `.pub` of a key `pack keygen` made by that name; without `key`, the `.pub` in cuilo's keys folder with that id.
-pub(super) fn public_key(root: &Path, key: Option<&str>, id: &str) -> anyhow::Result<String> {
-	let wrong = |found: &str, from: &str| {
-		anyhow!(
-			"{from} is the key {}, but the build is signed with the key {id}",
-			cuilo_packs::signer_id(found).unwrap_or_default()
-		)
-	};
+/// The key id `id` when `key` names that key: the id itself, a `.pub` file or the `.pub` of a key `pack keygen` made
+/// by that name; without `key`, when a `.pub` in cuilo's keys folder has that id.
+pub(super) fn key_id(root: &Path, key: Option<&str>, id: &str) -> anyhow::Result<String> {
 	let check = |found: String, from: &str| -> anyhow::Result<String> {
-		if cuilo_packs::signer_id(&found).as_deref() == Some(id) {
-			Ok(found)
+		if found.eq_ignore_ascii_case(id) {
+			Ok(id.to_owned())
 		} else {
-			Err(wrong(&found, from))
+			Err(anyhow!(
+				"{from} is the key {found}, but the build is signed with the key {id}"
+			))
 		}
 	};
 	if let Some(key) = key {
-		if key.starts_with("RW") && PublicKey::from_base64(key).is_ok() {
-			return check(key.to_owned(), "--key");
+		if is_key_id(key.trim()) {
+			return check(key.trim().to_ascii_lowercase(), "--key");
 		}
 		let file = absolute(root, Path::new(key));
 		let named = Name::new(key)
@@ -191,8 +180,8 @@ pub(super) fn public_key(root: &Path, key: Option<&str>, id: &str) -> anyhow::Re
 			.flatten()
 			.find(|candidate| candidate.is_file())
 			.ok_or_else(|| anyhow!("no public key `{key}`: `{}` does not exist", file.display()))?;
-		let text = read_public(&found).ok_or_else(|| anyhow!("`{}` is not a minisign public key", found.display()))?;
-		return check(text, &format!("`{}`", found.display()));
+		let public = read_public(&found).ok_or_else(|| anyhow!("`{}` is not a cuilo public key", found.display()))?;
+		return check(public.id(), &format!("`{}`", found.display()));
 	}
 	let dir = default_dir().ok_or_else(|| anyhow!("found no cuilo config folder to look for public keys in"))?;
 	fs::read_dir(&dir)
@@ -202,24 +191,23 @@ pub(super) fn public_key(root: &Path, key: Option<&str>, id: &str) -> anyhow::Re
 		.map(|entry| entry.path())
 		.filter(|path| path.extension().is_some_and(|extension| extension == "pub"))
 		.filter_map(|path| read_public(&path))
-		.find(|text| cuilo_packs::signer_id(text).as_deref() == Some(id))
+		.find(|public| public.id() == id)
+		.map(|public| public.id())
 		.ok_or_else(|| {
 			anyhow!(
-				"found no public key with the id {id} in `{}`, so cuilo cannot check the signature; pass the key with `--key <file, name or RW…>`",
+				"found no public key with the id {id} in `{}`, so cuilo cannot check the signature; pass the key with `--key <key id, .pub file or name>`",
 				dir.display()
 			)
 		})
 }
 
-/// The public key in the minisign `.pub` file at `path`, the line after its comment.
-fn read_public(path: &Path) -> Option<String> {
-	let text = fs::read_to_string(path).ok()?;
-	let line = text.lines().map(str::trim).find(|line| line.starts_with("RW"))?;
-	PublicKey::from_base64(line).is_ok().then(|| line.to_owned())
+/// The public key in the `.pub` file at `path`.
+fn read_public(path: &Path) -> Option<PublicKey> {
+	PublicKey::parse(&fs::read_to_string(path).ok()?)
 }
 
-/// Opens the secret key at `file` with the password from `env`, else asked with `ask`, and gives its public key.
-pub(super) fn open(file: &Path, env: Option<String>, ask: Ask<'_>) -> anyhow::Result<(SecretKey, PublicKey)> {
+/// Opens the secret key at `file` with the password from `env`, else asked with `ask`.
+pub(super) fn open(file: &Path, env: Option<String>, ask: Ask<'_>) -> anyhow::Result<SigningKey> {
 	let text = fs::read_to_string(file).with_context(|| format!("could not read `{}`", file.display()))?;
 	let password = match env {
 		Some(password) if password.is_empty() => bail!("{PASSWORD_VAR} is empty"),
@@ -234,15 +222,11 @@ pub(super) fn open(file: &Path, env: Option<String>, ask: Ask<'_>) -> anyhow::Re
 			ask(&format!("Password for {}: ", file.display()))?
 		}
 	};
-	let secret = SecretKey::from_box(text.into(), Some(password)).map_err(|error| {
-		if matches!(error.kind(), minisign::ErrorKind::Verify) {
-			anyhow!("the password does not open `{}`", file.display())
-		} else {
-			anyhow!("`{}` is not a minisign secret key: {error}", file.display())
-		}
-	})?;
-	let public = PublicKey::from_secret_key(&secret).map_err(|error| anyhow!("{error}"))?;
-	Ok((secret, public))
+	SigningKey::decrypt(&text, &password).map_err(|error| match error {
+		KeyError::Password => anyhow!("the password does not open `{}`", file.display()),
+		KeyError::Format(why) => anyhow!("`{}` is not a cuilo secret key: {why}", file.display()),
+		KeyError::Crypto(_) => anyhow!("could not open `{}`: {error}", file.display()),
+	})
 }
 
 /// The password for a new key: `env` when set, else asked twice with `ask`; never empty.
@@ -378,21 +362,15 @@ mod tests {
 		let dir = home.path().join("config/keys");
 
 		let created = create(&dir, "pack", Some("s3cret".to_owned()), None).unwrap();
-		let (_, public) = open(&created.secret, Some("s3cret".to_owned()), None).unwrap();
+		let opened = open(&created.secret, Some("s3cret".to_owned()), None).unwrap();
 		let wrong = open(&created.secret, Some("other".to_owned()), None).err().unwrap();
 		let secret = fs::read_to_string(&created.secret).unwrap();
 		let public_file = fs::read_to_string(&created.public_file).unwrap();
 
-		assert_eq!(public, created.public);
-		assert!(
-			secret.starts_with("untrusted comment: minisign encrypted secret key\n"),
-			"{secret}"
-		);
+		assert_eq!(opened.public(), &created.public);
+		assert!(secret.starts_with("cuilo secret key 1\nkey ml-dsa-87:"), "{secret}");
 		assert!(!secret.contains("s3cret"));
-		assert!(
-			public_file.ends_with(&format!("\n{}\n", public.to_base64())),
-			"{public_file}"
-		);
+		assert_eq!(public_file, format!("{}\n", created.public.to_text()));
 		assert_eq!(
 			wrong.to_string(),
 			format!("the password does not open `{}`", created.secret.display())

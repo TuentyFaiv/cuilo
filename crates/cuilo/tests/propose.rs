@@ -280,7 +280,7 @@ fn propose_should_warn_of_another_source_in_cuilo_lock_and_refuse_a_pull_request
 		"source = \"official:ui\"",
 		"source = \"path:./elsewhere/ui\"",
 	)?;
-	let mismatch = "cuilo.lock records `ui` 0.2.0 from `path:./elsewhere/ui`, but cuilo loaded it from `official:ui`";
+	let mismatch = "cuilo.lock records `ui` 0.3.0 from `path:./elsewhere/ui`, but cuilo loaded it from `official:ui`";
 	let log = dir.path().join("gh.log");
 
 	cuilo(&dir, "project")?
@@ -288,7 +288,7 @@ fn propose_should_warn_of_another_source_in_cuilo_lock_and_refuse_a_pull_request
 		.assert()
 		.success()
 		.stdout(contains("Wrote ").and(contains(
-			"your edits to ui/atom status-badge, on the templates of ui 0.2.0 (official:ui)",
+			"your edits to ui/atom status-badge, on the templates of ui 0.3.0 (official:ui)",
 		)))
 		.stderr(contains(format!(
 			"warning: {mismatch}; the patch is on the templates cuilo loaded"

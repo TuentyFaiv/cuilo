@@ -20,10 +20,7 @@
 			"source": {
 				"github": "acme/packs"
 			},
-			"signer": {
-				"key": "RWRoNVPtXUMWT93TXAEzSgMQZZO8ItvIHAOjovCmL8xjnEh0Jbz/QIcL",
-				"id": "4F16435DED533568"
-			},
+			"signer": "4f16435ded533568bcd1c9a8e0f7d2b6a3c5e4f1029384756afbecd1203948a7",
 			"kinds": ["ui"],
 			"stacks": ["react", "svelte"],
 			"permissions": {
@@ -86,10 +83,7 @@
 			"source": {
 				"tarballs": ["https://packs.beta.dev/beta-forms-0.3.0.tar.gz"]
 			},
-			"signer": {
-				"key": "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3",
-				"id": "E7620F1842B4E81F"
-			},
+			"signer": "e7620f1842b4e81f9d3c2b1a0f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c",
 			"kinds": ["ui"],
 			"stacks": ["vue"],
 			"permissions": {

@@ -1,5 +1,5 @@
 /** The cuilo version whose JSON Schemas this SDK bundles and validates against by default. */
-export const CUILO_VERSION = "2.0.0-alpha.2";
+export const CUILO_VERSION = "2.0.0-beta.0";
 
 /** The only `schema_version` of the community directory's `index.json` this SDK reads. */
 export const DIRECTORY_INDEX_SCHEMA_VERSION = 1;

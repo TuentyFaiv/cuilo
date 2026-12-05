@@ -5,11 +5,22 @@ use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 
 use cuilo_core::brand;
 use cuilo_core::model::Digest;
+use cuilo_packs::signing::SigningKey;
 
 type TestResult = Result<(), Box<dyn Error>>;
+
+/// The release key the signature tests put into a copy of install.sh, made once per run.
+fn test_key() -> Result<&'static SigningKey, Box<dyn Error>> {
+	static KEY: OnceLock<SigningKey> = OnceLock::new();
+	if KEY.get().is_none() {
+		let _ = KEY.set(SigningKey::generate()?);
+	}
+	Ok(KEY.get().ok_or("no signing key")?)
+}
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -24,7 +35,7 @@ struct Served {
 	tamper: bool,
 	/// There is no `latest` channel yet, only `latest-pre`.
 	no_stable: bool,
-	/// The trusted comment the binary's signature carries.
+	/// The comment of the binary's signature by [`test_key`].
 	signed_as: Option<String>,
 }
 
@@ -57,7 +68,10 @@ fn release(dir: &Path, binary: &str, served: &Served) -> Result<PathBuf, Box<dyn
 	}
 	fs::write(release.join("latest-pre"), format!("{VERSION}\n"))?;
 	if let Some(comment) = &served.signed_as {
-		fs::write(release.join(format!("{binary}.minisig")), comment)?;
+		fs::write(
+			release.join(format!("{binary}.sig")),
+			test_key()?.sign(comment, &bytes)?.to_text(),
+		)?;
 	}
 	Ok(release)
 }
@@ -69,8 +83,31 @@ mod shell {
 
 	use super::*;
 
-	/// The key the signature tests put into a copy of install.sh.
-	const TEST_KEY: &str = "RWQtestkey";
+	/// The full path of an OpenSSL on this machine that checks ML-DSA-87 signatures, as install.sh looks for one;
+	/// the scripts run with a `PATH` of their own, so a bare `openssl` could be another.
+	fn openssl() -> Option<String> {
+		let on_path = Command::new("sh")
+			.args(["-c", "command -v openssl"])
+			.output()
+			.ok()
+			.map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+			.filter(|path| path.starts_with('/'));
+		on_path
+			.into_iter()
+			.chain(
+				[
+					"/opt/homebrew/opt/openssl@3/bin/openssl",
+					"/usr/local/opt/openssl@3/bin/openssl",
+				]
+				.map(str::to_owned),
+			)
+			.find(|candidate| {
+				Command::new(candidate)
+					.args(["list", "-signature-algorithms"])
+					.output()
+					.is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains("ML-DSA-87"))
+			})
+	}
 
 	/// The binary install.sh picks on this machine.
 	fn binary() -> String {
@@ -110,9 +147,8 @@ mod shell {
 		}
 	}
 
-	/// A folder with a fake `curl` serving files from `release` and logging its arguments and, with
-	/// `minisign`, a fake `minisign` that accepts [`TEST_KEY`] and prints the signature as trusted comment.
-	fn fakes(dir: &Path, release: &Path, minisign: bool) -> Result<PathBuf, Box<dyn Error>> {
+	/// A folder with a fake `curl` serving files from `release` and logging its arguments.
+	fn fakes(dir: &Path, release: &Path) -> Result<PathBuf, Box<dyn Error>> {
 		let bin = dir.join("fake-bin");
 		fs::create_dir_all(&bin)?;
 		executable(
@@ -123,18 +159,10 @@ mod shell {
 				release = release.display(),
 			),
 		)?;
-		if minisign {
-			executable(
-				&bin.join("minisign"),
-				&format!(
-					"#!/bin/sh\nkey=''\nfile=''\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    -P) key=\"$2\"; shift ;;\n    -m) file=\"$2\"; shift ;;\n  esac\n  shift\ndone\n[ \"$key\" = '{TEST_KEY}' ] && [ -f \"$file.minisig\" ] || exit 1\ncat \"$file.minisig\"\n"
-				),
-			)?;
-		}
 		Ok(bin)
 	}
 
-	/// Runs `script` with only the fakes and the system folders on `PATH`.
+	/// Runs `script` with only the fakes and the system folders on `PATH`, and no OpenSSL unless `env` names one.
 	fn run(dir: &Path, script: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<Output, Box<dyn Error>> {
 		let path = format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", dir.join("fake-bin").display());
 		let mut command = Command::new("sh");
@@ -144,6 +172,7 @@ mod shell {
 			.env("PATH", path)
 			.env("HOME", dir)
 			.env("CUILO_INSTALL", dir.join("cuilo"))
+			.env("CUILO_OPENSSL", dir.join("no-openssl"))
 			.env_remove("CUILO_VERSION")
 			.env_remove("CUILO_REQUIRE_SIGNATURE");
 		for (name, value) in env {
@@ -154,14 +183,14 @@ mod shell {
 
 	fn install(dir: &Path, served: &Served, args: &[&str]) -> Result<Output, Box<dyn Error>> {
 		let release = release(dir, &binary(), served)?;
-		fakes(dir, &release, false)?;
+		fakes(dir, &release)?;
 		run(dir, &script("install.sh"), args, &[])
 	}
 
-	/// A copy of install.sh that carries [`TEST_KEY`], run with the fake minisign.
-	fn install_signed(dir: &Path, served: &Served) -> Result<Output, Box<dyn Error>> {
+	/// A copy of install.sh that carries [`test_key`], run with `openssl` and signatures required.
+	fn install_signed(dir: &Path, served: &Served, openssl: &str) -> Result<Output, Box<dyn Error>> {
 		let release = release(dir, &binary(), served)?;
-		fakes(dir, &release, true)?;
+		fakes(dir, &release)?;
 		let text = fs::read_to_string(script("install.sh"))?;
 		let key_line = text
 			.lines()
@@ -170,9 +199,18 @@ mod shell {
 		let copy = dir.join("install.sh");
 		fs::write(
 			&copy,
-			text.replacen(key_line, &format!("release_key=\"{TEST_KEY}\""), 1),
+			text.replacen(
+				key_line,
+				&format!("release_key=\"{}\"", test_key()?.public().to_text()),
+				1,
+			),
 		)?;
-		run(dir, &copy, &[], &[("CUILO_REQUIRE_SIGNATURE", "1")])
+		run(
+			dir,
+			&copy,
+			&[],
+			&[("CUILO_REQUIRE_SIGNATURE", "1"), ("CUILO_OPENSSL", openssl)],
+		)
 	}
 
 	fn text(output: &Output) -> String {
@@ -196,7 +234,10 @@ mod shell {
 		let text = text(&output);
 		assert!(output.status.success(), "{text}");
 		assert!(text.contains(&format!("Installed cuilo {VERSION}")), "{text}");
-		assert!(text.contains("SHA-256 checked; install minisign"), "{text}");
+		assert!(
+			text.contains("SHA-256 checked; with OpenSSL 3.5 or later it checks the signature too"),
+			"{text}"
+		);
 		assert_eq!(
 			fs::read(installed(dir.path()))?,
 			fs::read(assert_cmd::cargo::cargo_bin("cuilo"))?
@@ -276,7 +317,7 @@ mod shell {
 	fn install_sh_should_refuse_to_skip_a_required_signature() -> TestResult {
 		let dir = tempfile::tempdir()?;
 		let release = release(dir.path(), &binary(), &Served::default())?;
-		fakes(dir.path(), &release, false)?;
+		fakes(dir.path(), &release)?;
 
 		let output = run(
 			dir.path(),
@@ -287,7 +328,7 @@ mod shell {
 
 		assert!(!output.status.success());
 		assert!(
-			text(&output).contains("CUILO_REQUIRE_SIGNATURE=1 needs minisign"),
+			text(&output).contains("CUILO_REQUIRE_SIGNATURE=1 needs OpenSSL 3.5 or later"),
 			"{}",
 			text(&output)
 		);
@@ -297,6 +338,10 @@ mod shell {
 
 	#[test]
 	fn install_sh_should_check_the_signature_names_this_version_and_file() -> TestResult {
+		let Some(openssl) = openssl() else {
+			eprintln!("skipped: no OpenSSL here checks ML-DSA-87 signatures");
+			return Ok(());
+		};
 		let good = tempfile::tempdir()?;
 		let output = install_signed(
 			good.path(),
@@ -304,10 +349,11 @@ mod shell {
 				signed_as: Some(format!("cuilo {VERSION} {}", binary())),
 				..Served::default()
 			},
+			&openssl,
 		)?;
 		assert!(output.status.success(), "{}", text(&output));
 		assert!(
-			text(&output).contains("signature and SHA-256 checked"),
+			text(&output).contains("ML-DSA-87 signature and SHA-256 checked"),
 			"{}",
 			text(&output)
 		);
@@ -319,16 +365,47 @@ mod shell {
 				signed_as: Some("cuilo 0.0.1 cuilo-elsewhere".to_owned()),
 				..Served::default()
 			},
+			&openssl,
 		)?;
 		assert!(!output.status.success());
 		assert!(text(&output).contains("is signed as `cuilo 0.0.1"), "{}", text(&output));
 		assert!(!installed(old.path()).exists());
 
 		let unsigned = tempfile::tempdir()?;
-		let output = install_signed(unsigned.path(), &Served::default())?;
+		let output = install_signed(unsigned.path(), &Served::default(), &openssl)?;
 		assert!(!output.status.success());
 		assert!(text(&output).contains("could not download"), "{}", text(&output));
 		assert!(!installed(unsigned.path()).exists());
+		Ok(())
+	}
+
+	#[test]
+	fn install_sh_should_refuse_a_binary_another_key_signed() -> TestResult {
+		let Some(openssl) = openssl() else {
+			eprintln!("skipped: no OpenSSL here checks ML-DSA-87 signatures");
+			return Ok(());
+		};
+		let dir = tempfile::tempdir()?;
+		let release = release(dir.path(), &binary(), &Served::default())?;
+		let other = SigningKey::generate()?;
+		let bytes = fs::read(release.join(binary()))?;
+		let forged = other.sign(&format!("cuilo {VERSION} {}", binary()), &bytes)?.to_text();
+		let swapped_back = forged.replace(&other.public().to_text(), &test_key()?.public().to_text());
+		fs::write(release.join(format!("{}.sig", binary())), &forged)?;
+
+		let output = install_signed(dir.path(), &Served::default(), &openssl)?;
+		fs::write(release.join(format!("{}.sig", binary())), &swapped_back)?;
+		let relabeled = install_signed(dir.path(), &Served::default(), &openssl)?;
+
+		for output in [output, relabeled] {
+			assert!(!output.status.success());
+			assert!(
+				text(&output).contains("is not signed by the cuilo release key"),
+				"{}",
+				text(&output)
+			);
+		}
+		assert!(!installed(dir.path()).exists());
 		Ok(())
 	}
 }
@@ -371,6 +448,7 @@ fn install_ps1_should_install_a_checked_binary_with_a_receipt() -> TestResult {
 				if arch == "aarch64" { "ARM64" } else { "AMD64" },
 			)
 			.env_remove("PROCESSOR_ARCHITEW6432")
+			.env("CUILO_OPENSSL", dir.path().join("no-openssl"))
 			.env_remove("CUILO_VERSION")
 			.env_remove("CUILO_REQUIRE_SIGNATURE")
 			.output()?;

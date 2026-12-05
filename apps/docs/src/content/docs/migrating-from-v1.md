@@ -6,8 +6,8 @@ description: What tfverse (v1) was, what changed in cuilo (v2), how to swap one 
 
 cuilo 2 replaces tfverse, the v1 CLI. It is a new program with a new name, a new package and a new way of generating code. Most v1 options have no direct equivalent, and this page says so where that is the case.
 
-:::caution[cuilo 2 is in alpha]
-v2 is published as pre-releases until the beta. Your v1 install keeps working, and the two can be installed side by side because the commands have different names.
+:::caution[cuilo 2 is in beta]
+v2 is published as pre-releases until 2.0.0. Your v1 install keeps working, and the two can be installed side by side because the commands have different names.
 :::
 
 ## What v1 was

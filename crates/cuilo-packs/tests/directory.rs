@@ -11,8 +11,9 @@ use cuilo_core::directory::{Index, IndexedPack, Listing, Tier};
 use cuilo_core::policy::{Policy, ReviewedPacks};
 use cuilo_core::workspace::{Lockfile, PackRecord};
 use cuilo_packs::directory::{Directory, DirectoryDownload, verify_listing};
+use cuilo_packs::signing::SigningKey;
 use cuilo_packs::transport::{Fetch, FetchError, Header};
-use cuilo_packs::{Resolver, SourceError, signer_id, write_archive};
+use cuilo_packs::{Resolver, SourceError, write_archive};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -56,35 +57,20 @@ impl Fetch for Served {
 }
 
 /// A key made for one test run.
-struct Key(minisign::KeyPair);
+struct Key(SigningKey);
 
 impl Key {
 	fn new() -> Result<Self, Box<dyn Error>> {
-		Ok(Self(minisign::KeyPair::generate_unencrypted_keypair()?))
-	}
-
-	fn public(&self) -> String {
-		self.0.pk.to_base64()
+		Ok(Self(SigningKey::generate()?))
 	}
 
 	fn id(&self) -> String {
-		signer_id(&self.public()).unwrap_or_default()
+		self.0.public().id()
 	}
 
 	/// The signature `cuilo pack build --sign` writes beside the tarball of `pack`.
 	fn sign(&self, pack: &Pack) -> Result<Vec<u8>, Box<dyn Error>> {
-		let message = pack.signed_message();
-		Ok(
-			minisign::sign(
-				Some(&self.0.pk),
-				&self.0.sk,
-				message.as_bytes(),
-				Some(message.trim_end()),
-				None,
-			)?
-			.into_string()
-			.into_bytes(),
-		)
+		Ok(self.0.sign(&pack.signed_comment(), b"")?.to_text().into_bytes())
 	}
 }
 
@@ -112,7 +98,7 @@ fn release(served: &Served, version: &str, key: &Key) -> Result<Pack, Box<dyn Er
 	let files = files(version);
 	let pack = Pack::from_files(files.clone())?;
 	served.put(&url(version), write_archive(&format!("acme-ui-{version}"), &files)?);
-	served.put(&format!("{}.minisig", url(version)), key.sign(&pack)?);
+	served.put(&format!("{}.sig", url(version)), key.sign(&pack)?);
 	Ok(pack)
 }
 
@@ -121,14 +107,14 @@ fn listing(key: &Key) -> Result<Listing, Box<dyn Error>> {
 		"listings/acme/acme-ui.toml",
 		&format!(
 			"schema_version = 1\nnamespace = \"acme\"\nname = \"acme-ui\"\ndescription = \"Cards for Svelte.\"\nlicense = \"MIT\"\nmaintainers = [\"acme-dev\"]\nsigner = \"{}\"\n\n[source]\ngithub = \"acme/packs\"\n",
-			key.public()
+			key.id()
 		),
 	)?)
 }
 
 /// Serves an index listing `acme/acme-ui` at `tier` with `versions`, verified against `key`.
 fn index(served: &Served, key: &Key, tier: Tier, versions: &[(Pack, String)]) -> TestResult {
-	let entry = IndexedPack::new(&listing(key)?, tier, &key.id(), versions)?;
+	let entry = IndexedPack::new(&listing(key)?, tier, versions)?;
 	served.put(
 		INDEX_URL,
 		Index::new("TuentyFaiv/cuilo-directory", None, vec![entry])
@@ -164,7 +150,7 @@ fn a_listed_pack_should_load_its_latest_version_pinned_to_the_listed_key_and_dig
 
 	assert_eq!(pack.manifest().version.to_string(), "1.1.0");
 	assert_eq!(pack.digest(), new.digest());
-	assert_eq!(pack.signer(), Some(key.public().as_str()));
+	assert_eq!(pack.signer(), Some(key.id().as_str()));
 	assert_eq!(pack.source(), Some(url("1.1.0").as_str()));
 	assert_eq!(pinned.manifest().version.to_string(), "1.0.0");
 	Ok(())
@@ -192,7 +178,7 @@ fn a_signed_pack_should_load_only_when_signed_packs_are_asked_for() -> TestResul
 		"`acme/acme-ui` is Signed, not reviewed in the pack directory: it passed the directory's automatic checks, but no one reviewed it; pass `--tier signed` to load packs that are signed but not reviewed"
 	);
 	assert_eq!(downloaded, [INDEX_URL]);
-	assert_eq!(loaded.signer(), Some(key.public().as_str()));
+	assert_eq!(loaded.signer(), Some(key.id().as_str()));
 	Ok(())
 }
 
@@ -213,7 +199,7 @@ fn a_listed_pack_should_be_refused_with_another_digest_or_key() -> TestResult {
 
 	let swapped = resolver(&served, &dir).resolve("acme/acme-ui", None).unwrap_err();
 	index(&served, &key, Tier::Reviewed, &[(pack.clone(), url("1.0.0"))])?;
-	served.put(&format!("{}.minisig", url("1.0.0")), other.sign(&pack)?);
+	served.put(&format!("{}.sig", url("1.0.0")), other.sign(&pack)?);
 	let resigned = resolver(&served, &dir).resolve("acme/acme-ui", None).unwrap_err();
 
 	assert!(matches!(swapped, SourceError::Changed { .. }), "{swapped:?}");
@@ -264,7 +250,7 @@ fn a_locked_pack_from_the_directory_should_verify_with_its_listed_key_while_it_i
 		version: pack.manifest().version.clone(),
 		source: Some(url("1.0.0")),
 		digest: pack.digest(),
-		signer: Some(key.public()),
+		signer: Some(key.id()),
 		attested: None,
 		requires: Vec::new(),
 	};
@@ -286,7 +272,7 @@ fn a_locked_pack_from_the_directory_should_verify_with_its_listed_key_while_it_i
 		..Lockfile::default()
 	});
 
-	assert_eq!(listed.signer(), Some(key.public().as_str()));
+	assert_eq!(listed.signer(), Some(key.id().as_str()));
 	assert_eq!(delisted.signer(), None);
 	assert_eq!(pinned.len() + failed.len(), 1);
 	Ok(())
@@ -304,7 +290,7 @@ fn the_reviewed_packs_should_be_those_of_the_reviewed_tier_with_their_keys() -> 
 	let signed = DirectoryDownload::new(Directory::new(INDEX_URL, None), served.clone()).reviewed()?;
 	let down = DirectoryDownload::new(Directory::new("https://down.test/index.json", None), served).reviewed();
 
-	assert_eq!(reviewed, BTreeMap::from([("acme-ui".to_owned(), key.public())]));
+	assert_eq!(reviewed, BTreeMap::from([("acme-ui".to_owned(), key.id())]));
 	assert!(signed.is_empty());
 	assert!(down.is_err());
 	let _ = dir;

@@ -13,15 +13,15 @@ use cuilo_core::brand;
 use cuilo_core::model::Digest;
 use cuilo_core::process;
 use cuilo_core::workspace::user_cache_dir;
+use cuilo_packs::signing::{PublicKey, Signature};
 use cuilo_packs::transport::{Fetch, FetchError, Header};
-use minisign_verify::{PublicKey, Signature};
 use semver::Version;
 use serde::ser::SerializeMap as _;
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::ui::{self, Output};
 
-/// The minisign public key that signs every release's `SHA256SUMS`.
+/// The ML-DSA-87 public key that signs every release's `SHA256SUMS`.
 pub(crate) const RELEASE_KEY: &str = include_str!("../release-key.pub");
 
 /// The target triple this binary was built for, e.g. `aarch64-apple-darwin`.
@@ -30,7 +30,7 @@ pub(crate) const TARGET: &str = env!("CUILO_TARGET");
 /// The Homebrew formula, in its tap.
 const HOMEBREW_FORMULA: &str = concat!("tuentyfaiv/tap/", cuilo_core::brand_name!());
 
-/// The crate `cargo install` and `cargo binstall` install.
+/// The crate `cargo install` installs.
 const CRATE: &str = env!("CARGO_PKG_NAME");
 
 /// GitHub's REST API, whose releases the channel files are checked against.
@@ -60,7 +60,7 @@ pub(crate) enum Install {
 	},
 	/// By Homebrew.
 	Homebrew,
-	/// By `cargo install` or `cargo binstall`.
+	/// By `cargo install`, or by `cargo binstall` before cuilo's releases stopped offering it.
 	Cargo,
 	/// In folders named like Homebrew's or cargo's, outside the folder that package manager installs
 	/// into; `upgrade` only names its command.
@@ -263,10 +263,11 @@ impl Install {
 	/// installs: for a global install the one `upgrade` runs, otherwise the one to run yourself.
 	/// Homebrew cannot pin a version, so it moves to its formula's. A one-off runner gets `@latest` when
 	/// `version` is the `newest` stable release and the version itself otherwise, because a pre-release's
-	/// dist-tag depends on whether a stable release exists. `binstall` says whether `cargo-binstall` is on `PATH`.
-	pub(crate) fn command(&self, version: &Version, newest: bool, binstall: bool) -> Option<Invocation> {
+	/// dist-tag depends on whether a stable release exists. cargo builds from source: cargo-binstall can check only
+	/// minisign signatures, so cuilo's crate turns every binstall strategy off.
+	pub(crate) fn command(&self, version: &Version, newest: bool) -> Option<Invocation> {
 		if let Self::Unconfirmed(install) = self {
-			return install.command(version, newest, binstall);
+			return install.command(version, newest);
 		}
 		let package = format!("{}@{version}", brand::NPM_PACKAGE);
 		let run = if newest && version.pre.is_empty() {
@@ -291,18 +292,6 @@ impl Install {
 				Manager::Yarn => ("yarn", vec!["add", "--dev", &package]),
 			},
 			Self::Homebrew => ("brew", vec!["upgrade", HOMEBREW_FORMULA]),
-			Self::Cargo if binstall => (
-				"cargo",
-				vec![
-					"binstall",
-					CRATE,
-					"--version",
-					&version,
-					"--disable-strategies",
-					"quick-install,compile",
-					"--no-confirm",
-				],
-			),
 			Self::Cargo => ("cargo", vec!["install", CRATE, "--locked", "--version", &version]),
 			Self::Script | Self::Unconfirmed(_) | Self::Unknown => return None,
 		};
@@ -315,7 +304,7 @@ impl Install {
 	/// What to do to move this copy to `version`, for messages; `newest` says whether it is the newest
 	/// release.
 	pub(crate) fn hint(&self, version: &Version, newest: bool) -> String {
-		match (self, self.command(version, newest, false)) {
+		match (self, self.command(version, newest)) {
 			(Self::Unknown, _) => format!(
 				"{} did not install this copy; reinstall with the install script at {}/install.sh",
 				brand::NAME,
@@ -519,8 +508,6 @@ impl fmt::Display for Invocation {
 
 /// Runs package-manager commands; a trait so tests can record them instead.
 pub(crate) trait Runner {
-	/// Whether `program` is on `PATH`.
-	fn finds(&self, program: &str) -> bool;
 	/// Runs `invocation` to the end; an error unless it exits with 0.
 	fn run(&self, invocation: &Invocation) -> anyhow::Result<()>;
 	/// Runs `invocation` without printing it, and returns the first line it writes on stdout,
@@ -556,11 +543,6 @@ impl System {
 }
 
 impl Runner for System {
-	fn finds(&self, program: &str) -> bool {
-		let extensions = process::extensions(cfg!(windows), env::var_os("PATHEXT").as_deref());
-		process::find(program, env::var_os("PATH").as_deref(), &extensions).is_some()
-	}
-
 	fn run(&self, invocation: &Invocation) -> anyhow::Result<()> {
 		eprintln!("$ {invocation}");
 		let (program, folder) = Self::prepare(invocation)?;
@@ -615,14 +597,14 @@ pub(crate) fn current_exe() -> io::Result<PathBuf> {
 /// A release whose `SHA256SUMS` carries a valid signature by the release key.
 #[derive(Debug)]
 pub(crate) struct Release {
-	/// Its version, taken from the signed trusted comment.
+	/// Its version, taken from the signature's comment.
 	pub(crate) version: Version,
 	/// SHA-256 hex digest of each file.
 	sums: BTreeMap<String, String>,
 }
 
 impl Release {
-	/// Checks `signature` over `sums` with `key`, and that it names `expected` when given.
+	/// Checks `signature` over `sums` with the public key `key`, and that it names `expected` when given.
 	pub(crate) fn verify(key: &str, sums: &[u8], signature: &str, expected: Option<&Version>) -> anyhow::Result<Self> {
 		let key = key.trim();
 		ensure!(
@@ -630,14 +612,13 @@ impl Release {
 			"this build has no release key, so it cannot verify an upgrade; reinstall with the install script at {}/install.sh",
 			brand::DOWNLOAD_URL
 		);
-		let public =
-			PublicKey::from_base64(key).map_err(|_| anyhow!("the release key in this build is not a minisign key"))?;
-		let decoded =
-			Signature::decode(signature).map_err(|_| anyhow!("`SHA256SUMS.minisig` is not a minisign signature"))?;
-		public
-			.verify(sums, &decoded, false)
-			.map_err(|_| anyhow!("`SHA256SUMS` is not signed by the cuilo release key"))?;
-		let comment = decoded.trusted_comment();
+		let public = PublicKey::parse(key).ok_or_else(|| anyhow!("the release key in this build is not a public key"))?;
+		let decoded = Signature::parse(signature).ok_or_else(|| anyhow!("`SHA256SUMS.sig` is not a cuilo signature"))?;
+		ensure!(
+			decoded.key() == &public && decoded.verifies(sums),
+			"`SHA256SUMS` is not signed by the cuilo release key"
+		);
+		let comment = decoded.comment();
 		let version = comment
 			.strip_prefix(concat!(cuilo_core::brand_name!(), " "))
 			.and_then(|version| Version::parse(version.trim()).ok())
@@ -862,8 +843,8 @@ fn release_url(version: &Version) -> String {
 pub(crate) fn release(fetch: &dyn Fetch, key: &str, version: &Version) -> anyhow::Result<Release> {
 	let base = release_url(version);
 	let sums = fetch.get(&format!("{base}/SHA256SUMS"), &[])?;
-	let signature = fetch.get(&format!("{base}/SHA256SUMS.minisig"), &[])?;
-	let signature = String::from_utf8(signature).context("`SHA256SUMS.minisig` is not UTF-8")?;
+	let signature = fetch.get(&format!("{base}/SHA256SUMS.sig"), &[])?;
+	let signature = String::from_utf8(signature).context("`SHA256SUMS.sig` is not UTF-8")?;
 	Release::verify(key, &sums, &signature, Some(version))
 }
 
@@ -1152,7 +1133,6 @@ pub(crate) fn run(
 	if (wanted.is_none() && &target <= current) || wanted == Some(current) {
 		return Ok(outcome);
 	}
-	let binstall = outcome.install == Install::Cargo && runner.finds("cargo-binstall");
 	if outcome.install.kind() == Some(Kind::Global)
 		&& outcome.install != Install::Script
 		&& let Err(note) = confirm_global(&outcome.install, exe, runner)
@@ -1160,7 +1140,7 @@ pub(crate) fn run(
 		outcome.install = outcome.install.unconfirmed(&exe.to_string_lossy());
 		outcome.note = Some(note);
 	}
-	let command = outcome.install.command(&target, wanted.is_none(), binstall);
+	let command = outcome.install.command(&target, wanted.is_none());
 	outcome.command = command.as_ref().map(ToString::to_string);
 	if check || outcome.install.kind() != Some(Kind::Global) {
 		return Ok(outcome);
@@ -1221,16 +1201,24 @@ pub(crate) fn command(json: bool, check: bool, wanted: Option<&Version>) -> anyh
 #[cfg(test)]
 pub(crate) mod tests {
 	use std::cell::RefCell;
-	use std::sync::Mutex;
+	use std::sync::{LazyLock, Mutex};
+
+	use cuilo_packs::signing::SigningKey;
 
 	use cuilo_packs::transport::{FetchError, Header};
 
 	use super::*;
 
 	/// A throwaway key pair made for these tests; it signs nothing real.
-	pub(crate) const KEY: &str = "RWRRuwa0l7u2Rh4gptzRQofBRURbNgjE8e/Ad6WYt+uvshv/s6OB9zVY";
-	const OTHER_KEY: &str = "RWSSBRIxu9J58X+jmq/hTBpD4KnRr1oz2tt5M4n2tZ5+85grXHGK5v/C";
-	const SIGNATURE: &str = "untrusted comment: signature from rsign secret key\nRURRuwa0l7u2RplKzWxjYG8787O3MPww0rSWlUrVhV/YTCGD6ioxkKbrtrKitElsYdvbogVtLDlrmNvK+RWHz8gBHVHgazDLmQQ=\ntrusted comment: cuilo 99.0.0\n89TAIyDABi/kDoaz0EP1P3SNtC8iEDhKnbYuM+TtNM2SLfWZCpza1RV4vZ/F3y5n6OBmC6FrCXn9BnZN/E3LCQ==\n";
+	/// The release key of the tests, made once per run.
+	static SIGNER: LazyLock<SigningKey> = LazyLock::new(|| SigningKey::generate().unwrap());
+	/// Its public key.
+	pub(crate) static KEY: LazyLock<String> = LazyLock::new(|| SIGNER.public().to_text());
+	/// Another key's.
+	static OTHER_KEY: LazyLock<String> = LazyLock::new(|| SigningKey::generate().unwrap().public().to_text());
+	/// [`SIGNER`]'s signature of [`SUMS`] for version 99.0.0.
+	static SIGNATURE: LazyLock<String> =
+		LazyLock::new(|| SIGNER.sign("cuilo 99.0.0", SUMS.as_bytes()).unwrap().to_text());
 	/// `SHA256SUMS` for version 99.0.0, listing [`BINARY`] for every release target.
 	const SUMS: &str = "d323d7e42e896bdc8f52482a9b8f8c91db37c37cc3c335b21ecc157568dcb32b  cuilo-aarch64-apple-darwin\nd323d7e42e896bdc8f52482a9b8f8c91db37c37cc3c335b21ecc157568dcb32b  cuilo-x86_64-apple-darwin\nd323d7e42e896bdc8f52482a9b8f8c91db37c37cc3c335b21ecc157568dcb32b  cuilo-x86_64-unknown-linux-gnu\nd323d7e42e896bdc8f52482a9b8f8c91db37c37cc3c335b21ecc157568dcb32b  cuilo-aarch64-unknown-linux-gnu\nd323d7e42e896bdc8f52482a9b8f8c91db37c37cc3c335b21ecc157568dcb32b  cuilo-x86_64-unknown-linux-musl\nd323d7e42e896bdc8f52482a9b8f8c91db37c37cc3c335b21ecc157568dcb32b  cuilo-aarch64-unknown-linux-musl\nd323d7e42e896bdc8f52482a9b8f8c91db37c37cc3c335b21ecc157568dcb32b  cuilo-x86_64-pc-windows-msvc.exe\nd323d7e42e896bdc8f52482a9b8f8c91db37c37cc3c335b21ecc157568dcb32b  cuilo-aarch64-pc-windows-msvc.exe\n";
 	pub(crate) const BINARY: &[u8] = b"new cuilo\n";
@@ -1238,8 +1226,8 @@ pub(crate) mod tests {
 	const CURRENT: Version = Version::new(2, 0, 0);
 
 	#[test]
-	fn release_key_should_be_a_minisign_public_key() {
-		assert!(PublicKey::from_base64(RELEASE_KEY.trim()).is_ok(), "{RELEASE_KEY}");
+	fn release_key_should_be_an_ml_dsa_87_public_key() {
+		assert!(PublicKey::parse(RELEASE_KEY).is_some(), "{RELEASE_KEY}");
 	}
 
 	#[test]
@@ -1293,7 +1281,7 @@ pub(crate) mod tests {
 		Served {
 			bodies: vec![
 				("/v99.0.0/SHA256SUMS".to_owned(), SUMS.as_bytes().to_vec()),
-				("/v99.0.0/SHA256SUMS.minisig".to_owned(), SIGNATURE.as_bytes().to_vec()),
+				("/v99.0.0/SHA256SUMS.sig".to_owned(), SIGNATURE.as_bytes().to_vec()),
 				(format!("/v99.0.0/{}", binary_name()), binary.to_vec()),
 			],
 			..Served::default()
@@ -1338,7 +1326,7 @@ pub(crate) mod tests {
 
 	#[test]
 	fn verify_should_read_the_version_from_the_signed_comment() -> anyhow::Result<()> {
-		let release = Release::verify(KEY, SUMS.as_bytes(), SIGNATURE, None)?;
+		let release = Release::verify(&KEY, SUMS.as_bytes(), &SIGNATURE, None)?;
 
 		assert_eq!(release.version, version("99.0.0"));
 		assert!(release.check(&binary_name(), BINARY).is_ok());
@@ -1350,10 +1338,10 @@ pub(crate) mod tests {
 		let tampered = SUMS.replacen('6', "7", 1);
 
 		let errors = [
-			Release::verify(OTHER_KEY, SUMS.as_bytes(), SIGNATURE, None),
-			Release::verify(KEY, tampered.as_bytes(), SIGNATURE, None),
-			Release::verify("", SUMS.as_bytes(), SIGNATURE, None),
-			Release::verify(KEY, SUMS.as_bytes(), SIGNATURE, Some(&version("98.0.0"))),
+			Release::verify(&OTHER_KEY, SUMS.as_bytes(), &SIGNATURE, None),
+			Release::verify(&KEY, tampered.as_bytes(), &SIGNATURE, None),
+			Release::verify("", SUMS.as_bytes(), &SIGNATURE, None),
+			Release::verify(&KEY, SUMS.as_bytes(), &SIGNATURE, Some(&version("98.0.0"))),
 		]
 		.map(|result| result.err().map(|error| error.to_string()).unwrap_or_default());
 
@@ -1373,7 +1361,7 @@ pub(crate) mod tests {
 
 	#[test]
 	fn check_should_refuse_a_binary_that_does_not_match() -> anyhow::Result<()> {
-		let release = Release::verify(KEY, SUMS.as_bytes(), SIGNATURE, None)?;
+		let release = Release::verify(&KEY, SUMS.as_bytes(), &SIGNATURE, None)?;
 
 		let error = release
 			.check(&binary_name(), b"evil")
@@ -1393,11 +1381,10 @@ pub(crate) mod tests {
 		assert_eq!(channel(&[0xff, 0xfe]), None);
 	}
 
-	/// Records the commands it is asked to run, finding only `found` on `PATH`, answering each query in
-	/// `answers` and failing the rest, with cargo installing into `cargo`.
+	/// Records the commands it is asked to run, answering each query in `answers` and failing the rest, with cargo
+	/// installing into `cargo`.
 	#[derive(Debug, Default)]
 	struct Recorder {
-		found: Vec<&'static str>,
 		ran: RefCell<Vec<String>>,
 		fails: bool,
 		answers: Vec<(&'static str, String)>,
@@ -1416,10 +1403,6 @@ pub(crate) mod tests {
 	}
 
 	impl Runner for Recorder {
-		fn finds(&self, program: &str) -> bool {
-			self.found.contains(&program)
-		}
-
 		fn run(&self, invocation: &Invocation) -> anyhow::Result<()> {
 			self.ran.borrow_mut().push(invocation.to_string());
 			ensure!(!self.fails, "`{invocation}` failed (exit status: 1)");
@@ -2060,11 +2043,7 @@ pub(crate) mod tests {
 			manager,
 			root: "/app".to_owned(),
 		};
-		let command = |install: Install, newest: bool, binstall: bool| {
-			install
-				.command(&target, newest, binstall)
-				.map(|command| command.to_string())
-		};
+		let command = |install: Install, newest: bool| install.command(&target, newest).map(|command| command.to_string());
 
 		let cases = [
 			(
@@ -2095,30 +2074,26 @@ pub(crate) mod tests {
 			(Install::Cargo, "cargo install cuilo --locked --version 2.1.0-beta.1"),
 		];
 		for (install, expected) in cases {
-			assert_eq!(command(install, true, false).as_deref(), Some(expected));
+			assert_eq!(command(install, true).as_deref(), Some(expected));
 		}
 
 		assert_eq!(
-			command(Install::Cargo, true, true).as_deref(),
-			Some("cargo binstall cuilo --version 2.1.0-beta.1 --disable-strategies quick-install,compile --no-confirm")
-		);
-		assert_eq!(
-			command(Install::Ephemeral(Manager::Npm), false, false).as_deref(),
+			command(Install::Ephemeral(Manager::Npm), false).as_deref(),
 			Some("npx @cuilo/cli@2.1.0-beta.1"),
 			"a chosen version is named, not the dist-tag"
 		);
 		assert_eq!(
 			Install::Ephemeral(Manager::Npm)
-				.command(&version("2.1.0"), true, false)
+				.command(&version("2.1.0"), true)
 				.map(|command| command.to_string())
 				.as_deref(),
 			Some("npx @cuilo/cli@latest")
 		);
-		assert_eq!(command(Install::Script, true, true), None);
-		assert_eq!(command(Install::Unknown, true, true), None);
+		assert_eq!(command(Install::Script, true), None);
+		assert_eq!(command(Install::Unknown, true), None);
 		assert_eq!(
 			Install::Global(Manager::Npm)
-				.command(&target, true, false)
+				.command(&target, true)
 				.map(|command| command.args),
 			Some(vec![
 				"install".to_owned(),
@@ -2221,7 +2196,7 @@ pub(crate) mod tests {
 		let exe = dir.path().join("cuilo");
 		fs::write(&exe, "old")?;
 		let fetch = release_server(BINARY);
-		let release = release(&fetch, KEY, &version("99.0.0"))?;
+		let release = release(&fetch, &KEY, &version("99.0.0"))?;
 
 		replace(&exe, &download(&fetch, &release)?, &release.version)?;
 
@@ -2294,7 +2269,7 @@ pub(crate) mod tests {
 	#[test]
 	fn download_should_refuse_a_tampered_binary() -> anyhow::Result<()> {
 		let fetch = release_server(b"evil");
-		let release = release(&fetch, KEY, &version("99.0.0"))?;
+		let release = release(&fetch, &KEY, &version("99.0.0"))?;
 
 		assert!(download(&fetch, &release).is_err());
 		Ok(())
@@ -2637,28 +2612,18 @@ pub(crate) mod tests {
 	}
 
 	#[test]
-	fn run_should_prefer_cargo_binstall_when_it_is_on_path() -> anyhow::Result<()> {
+	fn run_should_build_a_cargo_install_from_source() -> anyhow::Result<()> {
 		let dir = tempfile::tempdir()?;
 		let exe = copy_at(dir.path(), ".cargo/bin/cuilo")?;
 		let target = version("99.0.0");
-		let with = Recorder {
-			found: vec!["cargo-binstall"],
-			cargo: Some(dir.path().join(".cargo")),
-			..Recorder::default()
-		};
-		let without = Recorder {
+		let runner = Recorder {
 			cargo: Some(dir.path().join(".cargo")),
 			..Recorder::default()
 		};
 
-		run(&Served::default(), &exe, &CURRENT, false, Some(&target), &with)?;
-		run(&Served::default(), &exe, &CURRENT, false, Some(&target), &without)?;
+		run(&Served::default(), &exe, &CURRENT, false, Some(&target), &runner)?;
 
-		assert_eq!(
-			*with.ran.borrow(),
-			["cargo binstall cuilo --version 99.0.0 --disable-strategies quick-install,compile --no-confirm"]
-		);
-		assert_eq!(*without.ran.borrow(), ["cargo install cuilo --locked --version 99.0.0"]);
+		assert_eq!(*runner.ran.borrow(), ["cargo install cuilo --locked --version 99.0.0"]);
 		Ok(())
 	}
 

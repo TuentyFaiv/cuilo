@@ -46,7 +46,7 @@ pub struct Policy {
 /// Reads which packs the community directory lists as Reviewed, for `packs.reviewed_only`; `cuilo-packs` downloads
 /// the directory's index, and tests answer for it.
 pub trait ReviewedPacks: Send + Sync + fmt::Debug {
-	/// The name of each pack the directory lists as Reviewed, with the minisign key its listing pins, or why the
+	/// The name of each pack the directory lists as Reviewed, with the key id its listing pins, or why the
 	/// directory could not be read.
 	fn reviewed(&self) -> Result<BTreeMap<String, String>, String>;
 }
@@ -568,7 +568,7 @@ struct Parts<'a> {
 	origin: &'a Origin,
 	/// Built into cuilo, so it needs no signature.
 	official: bool,
-	/// The public key of its verified signature.
+	/// The id of the key of its verified signature.
 	signer: Option<&'a str>,
 	/// The GitHub repository whose attestation of its release tarball was verified.
 	attested: Option<&'a str>,

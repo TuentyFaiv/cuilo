@@ -43,7 +43,7 @@ pub struct PackRecord {
 	/// SHA-256 of every file in the pack, or of the registry items it was built from; a different hash for the same
 	/// version is refused.
 	pub digest: Digest,
-	/// Minisign key that signed it, as in the user config's `signing.keys`; later versions need the same key.
+	/// Id of the key that signed it, as in the user config's `signing.keys`; later versions need the same key.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub signer: Option<String>,
 	/// GitHub repository, `owner/name`, whose attestation of the release tarball cuilo verified with `gh`, e.g.
@@ -377,7 +377,7 @@ mod tests {
 				version: Version::new(1, 2, 3),
 				source: Some("gh:acme/packs@v1.2.3".to_owned()),
 				digest: Digest::of(b"pack"),
-				signer: Some("F7C5EF0A9B1D2E3C".to_owned()),
+				signer: Some("4f16435ded533568bcd1c9a8e0f7d2b6a3c5e4f1029384756afbecd1203948a7".to_owned()),
 				attested: Some("acme/packs".to_owned()),
 				requires: Vec::new(),
 			}],

@@ -109,7 +109,7 @@ const details: { key: string; value: string; href?: string }[] = [
 	...(builtIn ? [{ key: t.packSignature, value: t.packShipsInside }] : []),
 	...(listing
 		? [
-				{ key: t.packSignature, value: t.packSignedBy.replace("{id}", listing.signer.id) },
+				{ key: t.packSignature, value: t.packSignedBy.replace("{id}", listing.signer) },
 				...(listing.homepage ? [{ key: t.packHomepage, value: listing.homepage, href: listing.homepage }] : []),
 				{ key: t.packMaintainers, value: listing.maintainers.join(", ") },
 				...(listing.commit

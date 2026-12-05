@@ -49,7 +49,7 @@ Qué niveles se cargan:
 `cuilo.lock` registra el tarball y la llave listada. Los comandos siguientes verifican ese pack con la llave mientras el directorio lo liste con ella, así que un pack que el directorio quita, o que lista con otra llave, deja de cargarse:
 
 ```text
-error: pack `acme-ui` was signed by the key RWSgYIJs…, but this version is not signed by a trusted key
+error: pack `acme-ui` was signed by the key 9e8ac644…, but this version is not signed by a trusted key
 ```
 
 cuilo guarda en su caché el índice que descarga durante una hora, y usa una copia de hasta una semana cuando no puede llegar al directorio. Cada URL de índice tiene su propia copia, así que un índice leído de `CUILO_DIRECTORY_URL` nunca ocupa el lugar del índice del directorio de la comunidad.
@@ -66,7 +66,7 @@ cuilo guarda en su caché el índice que descarga durante una hora, y usa una co
    cuilo pack publish --list
    ```
 
-   Después de crear la versión, cuilo abre un pull request en el directorio desde tu fork, con `gh`. Antes de preguntar `Publish this release and open the listing pull request?` muestra el archivo del listado y la rama. Un listado nuevo te nombra como mantenedor, con la `description` y la `license` del pack, tu llave y tu repositorio; un listado que ya existe conserva sus campos y recibe el tarball nuevo cuando lista tarballs. Un listado de tu repositorio no necesita pull request para las versiones siguientes: el directorio encuentra los tags nuevos solo, una vez al día.
+   Después de crear la versión, cuilo abre un pull request en el directorio desde tu fork, con `gh`. Antes de preguntar `Publish this release and open the listing pull request?` muestra el archivo del listado y la rama. Un listado nuevo te nombra como mantenedor, con la `description` y la `license` del pack, tu id de llave y tu repositorio; un listado que ya existe conserva sus campos y recibe el tarball nuevo cuando lista tarballs. Un listado de tu repositorio no necesita pull request para las versiones siguientes: el directorio encuentra los tags nuevos solo, una vez al día.
 
 3. Espera la revisión automática. Un pull request que pasa todas las revisiones automáticas se integra solo y deja el pack como Firmado. Uno que necesita la revisión del mantenedor, como una llave nueva, lo espera.
 
@@ -83,7 +83,7 @@ description = "Cards and forms for Svelte and React."
 homepage = "https://github.com/acme/packs"
 license = "MIT"
 maintainers = ["acme-dev"]
-signer = "RWR+JpQWOsDdh5jvVZ1TNX7cY4B1DD82g6Nzhk1Jlfw8/hXu6g40gZce"
+signer = "9e8ac644550e5835eb4e92c32ac31829b84c7181ceac788485c76b001b4fa364"
 
 [source]
 github = "acme/packs"
@@ -91,7 +91,8 @@ github = "acme/packs"
 ```
 
 - `namespace` es el usuario u organización de GitHub que publica el pack, en minúsculas, y `name` es el nombre del pack en `pack.toml`. Dos listados no pueden usar el mismo nombre de pack, y ninguno puede usar `ui` ni `backend`.
-- `source.github` lee cada tag de versión del repositorio, con los nombres que les da `cuilo pack publish` (`v1.2.0`, o `ui/v1.2.0` para `packs/ui`), y carga el tarball y el `.minisig` de la versión de ese tag. En su lugar, `source.tarballs` lista tarballs `https://`, uno por versión, cada uno con su firma en la misma URL más `.minisig`.
+- `signer` es el id de la llave que firma cada versión, los 64 dígitos hexadecimales en minúsculas que imprime `cuilo pack keygen`.
+- `source.github` lee cada tag de versión del repositorio, con los nombres que les da `cuilo pack publish` (`v1.2.0`, o `ui/v1.2.0` para `packs/ui`), y carga el tarball y el `.sig` de la versión de ese tag. En su lugar, `source.tarballs` lista tarballs `https://`, uno por versión, cada uno con su firma en la misma URL más `.sig`.
 - Los datos derivados, como las piezas, los stacks y las versiones, salen de los packs mismos y nunca del listado.
 - El texto es plano: a lo más 300 caracteres, sin caracteres de control ni invisibles, y sin `<` antes de una letra, `/`, `!` o `?`, así que ningún listado puede meter marcado en cuilo.dev ni en una terminal. Lo mismo vale para las descripciones de tu `pack.toml` y tus `piece.toml`.
 

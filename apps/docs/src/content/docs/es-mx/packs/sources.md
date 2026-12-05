@@ -34,7 +34,7 @@ Sin token, cuilo descarga desde `codeload.github.com`. Con un token para `github
 
 ### Tarball por HTTPS
 
-Una URL `https://` cuya ruta termina en `.tar.gz` o `.tgz`. Si el tarball mete todos los archivos en una sola carpeta superior, como suelen hacerlo los de las versiones publicadas, cuilo quita esa carpeta. Cuando el archivo comprimido no trae `pack.minisig`, cuilo también descarga la [firma que está junto a él](/es-mx/packs/signing/#firmas-junto-a-un-tarball), en la misma URL con `.minisig` agregado a su ruta.
+Una URL `https://` cuya ruta termina en `.tar.gz` o `.tgz`. Si el tarball mete todos los archivos en una sola carpeta superior, como suelen hacerlo los de las versiones publicadas, cuilo quita esa carpeta. Cuando el archivo comprimido no trae `pack.sig`, cuilo también descarga la [firma que está junto a él](/es-mx/packs/signing/#firmas-junto-a-un-tarball), en la misma URL con `.sig` agregado a su ruta.
 
 ### Git por SSH
 
@@ -102,7 +102,7 @@ digest = "sha256:7ed4cf6fb1364c68d53fc6d1a941d8e5ed266bf41cda4801d5d4bafd80ea8c6
 
 - `source` es el origen en su forma completa: `./my-pack` se vuelve `path:./my-pack` y `ui` se vuelve `official:ui`. Una carpeta dada como ruta absoluta no recibe `source`, porque solo existe en tu máquina, así que vuelve a pasar `--from` para usarla.
 - `digest` es el SHA-256 de todos los archivos del pack excepto su firma. De una fuente `gh:`, `git:` o `https://`, cuilo deja fuera lo que [`cuilo pack build`](/es-mx/packs/publish/#construye) deja fuera de un tarball de versión: las entradas de la raíz del pack cuyo nombre empieza con `.`, como `.gitignore` y `.github/`, y su carpeta `dist`. Así, un pack tiene el mismo digest desde el archivo de su repositorio que desde el tarball de su versión. El pack de un [elemento de registro](/es-mx/packs/registry-items/#actualiza-un-elemento) se fija en cambio por los elementos que cuilo descargó, ya que lo que arma con ellos cambia de un proyecto a otro.
-- `signer` se agrega cuando una llave de confianza firmó el pack; consulta [firma un pack](/es-mx/packs/signing/).
+- `signer`, el id de la llave que firmó el pack, se agrega cuando lo firmó una llave de confianza; consulta [firma un pack](/es-mx/packs/signing/).
 - `requires` lista a qué se resolvió el [`[requires]`](/es-mx/packs/write-a-pack/#packs-que-se-basan-en-otros-packs) del pack. Cada pack requerido tiene su propio registro, que se queda mientras un pack lo requiera o el proyecto tenga piezas de él.
 
 Cada comando carga los packs que fija el lockfile, así que los comandos que siguen, como `cuilo add acme-ui/card`, los encuentran sin `--from`. Los packs descargados se guardan por digest en la carpeta `packs` de tu caché de cuilo, así que un pack fijado carga sin conexión. Cuando se [exigen atestaciones](/es-mx/packs/signing/#exige-atestaciones-de-github), cuilo también guarda ahí el tarball de la versión, y `gh` lo verifica otra vez cada vez que carga el pack. Si un origen ahora entrega otros archivos para lo que ya quedó fijado, cuilo lo rechaza:

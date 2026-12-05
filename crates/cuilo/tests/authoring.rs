@@ -14,7 +14,7 @@ use predicates::str::contains;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// The test keys' password; `#` never appears in base64 or in minisign's key files, so finding it means the
+/// The test keys' password; `#` never appears in base64 or in cuilo's key files, so finding it means the
 /// password itself was written.
 const PASSWORD: &str = "open#sesame-42";
 
@@ -100,7 +100,7 @@ impl Sandbox {
 		Ok(self.path().join("acme-ui"))
 	}
 
-	/// A signing key made by `pack keygen` with the password `pw`, and its public key.
+	/// A signing key made by `pack keygen` with the password `pw`, and its key id.
 	fn keygen(&self) -> Result<String, Box<dyn Error>> {
 		let output = self
 			.cuilo(self.path())?
@@ -109,7 +109,7 @@ impl Sandbox {
 			.output()?;
 		assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
 		let report: serde_json::Value = serde_json::from_slice(&output.stdout)?;
-		Ok(report["public_key"].as_str().ok_or("no public key")?.to_owned())
+		Ok(report["key_id"].as_str().ok_or("no key id")?.to_owned())
 	}
 
 	/// A Svelte and TypeScript project next to the pack.
@@ -355,9 +355,9 @@ fn pack_ci_should_refuse_a_linked_github_or_workflows_folder() -> TestResult {
 	Ok(())
 }
 
-/// A public key that is not the sandbox's.
+/// A key id that is not the sandbox key's.
 #[cfg(unix)]
-const OTHER_KEY: &str = "RWR+JpQWOsDdh5jvVZ1TNX7cY4B1DD82g6Nzhk1Jlfw8/hXu6g40gZce";
+const OTHER_KEY: &str = "9d3c2b1a0f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a392817061f2e";
 
 /// The `run:` script of the step `name` in `workflow`, without its indentation.
 #[cfg(unix)]
@@ -411,7 +411,7 @@ fn the_release_workflow_s_build_should_report_only_its_tarball_and_stop_on_a_key
 			.workflow_step(&pack, &runner, &script)
 			.env("CUILO_PACK_KEY", &secret)
 			.env("CUILO_KEY_PASSWORD", PASSWORD)
-			.env("CUILO_PUBLIC_KEY", variable)
+			.env("CUILO_KEY_ID", variable)
 			.output()
 	};
 
@@ -420,11 +420,18 @@ fn the_release_workflow_s_build_should_report_only_its_tarball_and_stop_on_a_key
 	let unpinned = build("")?;
 	let unpinned_outputs = step_outputs(&runner);
 	let pinned = build(&public)?;
+	let pinned_in_uppercase = build(&public.to_ascii_uppercase())?;
 
-	assert_eq!(other.status.code(), Some(1), "{}", text(&other.stderr));
+	assert_eq!(
+		other.status.code(),
+		Some(1),
+		"{}{}",
+		text(&other.stdout),
+		text(&other.stderr)
+	);
 	assert!(
 		text(&other.stdout).contains(&format!(
-			"::error::The pack is signed with the key {public}, which is not the repository variable CUILO_PUBLIC_KEY"
+			"::error::The pack is signed with the key {public}, which is not the repository variable CUILO_KEY_ID"
 		)),
 		"{}",
 		text(&other.stdout)
@@ -432,7 +439,7 @@ fn the_release_workflow_s_build_should_report_only_its_tarball_and_stop_on_a_key
 	assert_eq!(refused_outputs, []);
 	assert!(unpinned.status.success(), "{}", text(&unpinned.stderr));
 	assert!(
-		text(&unpinned.stdout).contains("::notice::Set the repository variable CUILO_PUBLIC_KEY"),
+		text(&unpinned.stdout).contains("::notice::Set the repository variable CUILO_KEY_ID"),
 		"{}",
 		text(&unpinned.stdout)
 	);
@@ -440,12 +447,17 @@ fn the_release_workflow_s_build_should_report_only_its_tarball_and_stop_on_a_key
 	assert_eq!(
 		unpinned_outputs,
 		[
-			("public-key".to_owned(), public.clone()),
+			("key-id".to_owned(), public.clone()),
 			("tarball".to_owned(), "acme-ui-0.1.0.tar.gz".to_owned()),
 			("tarball-path".to_owned(), tarball.display().to_string()),
 		]
 	);
 	assert!(pinned.status.success(), "{}", text(&pinned.stderr));
+	assert!(
+		pinned_in_uppercase.status.success(),
+		"{}",
+		text(&pinned_in_uppercase.stdout)
+	);
 	assert!(!text(&pinned.stdout).contains("::notice::"), "{}", text(&pinned.stdout));
 	assert_eq!(step_outputs(&runner), unpinned_outputs);
 	assert!(
@@ -480,8 +492,8 @@ fn the_release_workflow_s_publish_should_check_the_build_against_the_variable_s_
 	let publish = |variable: &str| -> Result<String, Box<dyn Error>> {
 		let output = sandbox
 			.workflow_step(&pack, &runner, &script)
-			.env("PUBLIC_KEY", "RWbuiltkey")
-			.env("CUILO_PUBLIC_KEY", variable)
+			.env("KEY_ID", "built-key-id")
+			.env("CUILO_KEY_ID", variable)
 			.output()?;
 		assert!(output.status.success(), "{}", text(&output.stderr));
 		Ok(text(&output.stdout))
@@ -493,7 +505,7 @@ fn the_release_workflow_s_publish_should_check_the_build_against_the_variable_s_
 	);
 	assert_eq!(
 		publish("")?,
-		"--no-input pack publish . --yes --tag v0.1.0 --key RWbuiltkey\n"
+		"--no-input pack publish . --yes --tag v0.1.0 --key built-key-id\n"
 	);
 	Ok(())
 }
@@ -521,7 +533,8 @@ fn pack_keygen_should_read_the_password_from_its_variable_only_and_never_replace
 		.stderr(contains("already exists, and keygen never replaces a key"));
 
 	assert_eq!(fs::read_to_string(keys.join("pack.key"))?, secret);
-	assert!(fs::read_to_string(keys.join("pack.pub"))?.contains(&public));
+	let pub_key = cuilo_packs::signing::PublicKey::parse(&fs::read_to_string(keys.join("pack.pub"))?);
+	assert_eq!(pub_key.map(|key| key.id()), Some(public));
 	assert!(!secret.contains(PASSWORD));
 	#[cfg(unix)]
 	{
@@ -658,7 +671,7 @@ fn pack_build_should_write_the_same_tarball_twice_and_its_sha256() -> TestResult
 		fs::read_to_string(sandbox.path().join("first/acme-ui-0.1.0.tar.gz.sha256"))?,
 		format!("{}  acme-ui-0.1.0.tar.gz\n", Digest::of(&first).hex())
 	);
-	assert!(!sandbox.path().join("first/acme-ui-0.1.0.tar.gz.minisig").exists());
+	assert!(!sandbox.path().join("first/acme-ui-0.1.0.tar.gz.sig").exists());
 	Ok(())
 }
 
@@ -681,7 +694,7 @@ fn a_signed_build_should_add_its_piece_with_the_signer_pinned_and_a_tampered_one
 		.output()?;
 	assert!(built.status.success(), "{}", text(&built.stderr));
 	let report: serde_json::Value = serde_json::from_slice(&built.stdout)?;
-	assert_eq!(report["public_key"], public.as_str());
+	assert_eq!(report["key_id"], public.as_str());
 	let project = sandbox.svelte_project()?;
 	sandbox.trust(&public)?;
 	let source = "../acme-ui/dist/acme-ui-0.1.0.tar.gz";
@@ -705,7 +718,7 @@ fn a_signed_build_should_add_its_piece_with_the_signer_pinned_and_a_tampered_one
 	assert!(card.contains("<article class=\"profile-card\">"), "{card}");
 	assert!(fs::read_to_string(project.join("cuilo.lock"))?.contains(&format!("signer = \"{public}\"")));
 
-	let signature = fs::read(pack.join("dist/acme-ui-0.1.0.tar.gz.minisig"))?;
+	let signature = fs::read(pack.join("dist/acme-ui-0.1.0.tar.gz.sig"))?;
 	let template = pack.join("pieces/card/files/svelte/example-card/index.ts");
 	fs::write(&template, "export const stolen = true;\n")?;
 	sandbox
@@ -713,17 +726,92 @@ fn a_signed_build_should_add_its_piece_with_the_signer_pinned_and_a_tampered_one
 		.args(["pack", "build"])
 		.assert()
 		.success()
-		.stdout(contains(format!(
-			"Removed {}",
-			native("dist/acme-ui-0.1.0.tar.gz.minisig")
-		)));
-	fs::write(pack.join("dist/acme-ui-0.1.0.tar.gz.minisig"), signature)?;
+		.stdout(contains(format!("Removed {}", native("dist/acme-ui-0.1.0.tar.gz.sig"))));
+	fs::write(pack.join("dist/acme-ui-0.1.0.tar.gz.sig"), signature)?;
 	sandbox
 		.cuilo(&project)?
 		.args(["pack", "add", source])
 		.assert()
 		.failure()
 		.stderr(contains("pack `acme-ui`: the signature by key").and(contains("does not match its files")));
+	Ok(())
+}
+
+/// Copies the folder `from` into `to` without the entries at its root whose names start with `.` and its `dist`
+/// folder, as a `gh:` or `git:` source of a tag holds the pack.
+fn copy_as_tagged(from: &Path, to: &Path) -> TestResult {
+	fn copy(from: &Path, to: &Path) -> TestResult {
+		fs::create_dir_all(to)?;
+		for entry in fs::read_dir(from)? {
+			let entry = entry?;
+			let target = to.join(entry.file_name());
+			if entry.file_type()?.is_dir() {
+				copy(&entry.path(), &target)?;
+			} else {
+				fs::copy(entry.path(), target)?;
+			}
+		}
+		Ok(())
+	}
+	fs::create_dir_all(to)?;
+	for entry in fs::read_dir(from)? {
+		let entry = entry?;
+		let name = entry.file_name().to_string_lossy().into_owned();
+		if name.starts_with('.') || name == "dist" {
+			continue;
+		}
+		let target = to.join(&name);
+		if entry.file_type()?.is_dir() {
+			copy(&entry.path(), &target)?;
+		} else {
+			fs::copy(entry.path(), target)?;
+		}
+	}
+	Ok(())
+}
+
+#[test]
+fn pack_sign_should_sign_the_folder_as_its_tag_loads_it() -> TestResult {
+	let sandbox = Sandbox::new()?;
+	let pack = sandbox.new_pack()?;
+	let key = sandbox.keygen()?;
+
+	let signed = sandbox
+		.cuilo(&pack)?
+		.args(["pack", "sign"])
+		.env("CUILO_KEY_PASSWORD", PASSWORD)
+		.output()?;
+	let report = sandbox
+		.cuilo(&pack)?
+		.args(["--json", "pack", "sign"])
+		.env("CUILO_KEY_PASSWORD", PASSWORD)
+		.output()?;
+	let tagged = sandbox.path().join("tagged");
+	copy_as_tagged(&pack, &tagged)?;
+	sandbox.trust(&key)?;
+	let project = sandbox.svelte_project()?;
+
+	assert!(signed.status.success(), "{}", text(&signed.stderr));
+	let out = text(&signed.stdout);
+	assert!(
+		out.starts_with(&format!("Signed acme-ui 0.1.0 with the key {key}")),
+		"{out}"
+	);
+	assert!(
+		out.contains("Loaded by its path, this folder also holds .github, .gitignore, which a tag leaves out"),
+		"{out}"
+	);
+	assert!(report.status.success(), "{}", text(&report.stderr));
+	let report: serde_json::Value = serde_json::from_slice(&report.stdout)?;
+	assert_eq!(report["key_id"], key.as_str());
+	assert!(pack.join("pack.sig").is_file());
+	assert!(tagged.join("pack.sig").is_file());
+	sandbox
+		.cuilo(&project)?
+		.args(["pack", "add", "../tagged"])
+		.assert()
+		.success()
+		.stdout(contains(format!("(signed by key {key})")));
 	Ok(())
 }
 
@@ -925,7 +1013,7 @@ esac
 				"api|repos/acme/acme-ui/git/matching-refs/tags/v0.1.0|".to_owned(),
 				format!("api|repos/acme/acme-ui/commits/{head}|--jq|.sha|"),
 				format!(
-					"release|create|v0.1.0|{tarball}|{tarball}.sha256|{tarball}.minisig|--repo|acme/acme-ui|--target|{head}|--title|acme-ui 0.1.0|--notes-file|-|"
+					"release|create|v0.1.0|{tarball}|{tarball}.sha256|{tarball}.sig|--repo|acme/acme-ui|--target|{head}|--title|acme-ui 0.1.0|--notes-file|-|"
 				),
 			]
 		);
@@ -934,7 +1022,7 @@ esac
 			notes.contains("cuilo pack add https://github.com/acme/acme-ui/releases/download/v0.1.0/acme-ui-0.1.0.tar.gz"),
 			"{notes}"
 		);
-		assert!(notes.contains("signed with the minisign key"), "{notes}");
+		assert!(notes.contains("signed with the ML-DSA-87 key"), "{notes}");
 		Ok(())
 	}
 
@@ -952,7 +1040,7 @@ esac
 						"\n  title       acme-ui 0.1.0\n  files       dist/acme-ui-0.1.0.tar.gz\n",
 					))
 					.and(contains("\n              dist/acme-ui-0.1.0.tar.gz.sha256\n"))
-					.and(contains("\n              dist/acme-ui-0.1.0.tar.gz.minisig\n"))
+					.and(contains("\n              dist/acme-ui-0.1.0.tar.gz.sig\n"))
 					.and(contains("\n  signed      with the key "))
 					.and(contains(
 						"\nwith this command, run from a neutral folder:\n  gh release create v0.1.0 /",
@@ -1099,7 +1187,7 @@ esac
 				"release|view|v0.1.0|--repo|acme/acme-ui|--json|url|--jq|.url|".to_owned(),
 				format!("api|repos/acme/acme-ui/commits/{head}|--jq|.sha|"),
 				format!(
-					"release|create|v0.1.0|{tarball}|{tarball}.sha256|{tarball}.minisig|--repo|acme/acme-ui|--verify-tag|--title|acme-ui 0.1.0|--notes-file|-|"
+					"release|create|v0.1.0|{tarball}|{tarball}.sha256|{tarball}.sig|--repo|acme/acme-ui|--verify-tag|--title|acme-ui 0.1.0|--notes-file|-|"
 				),
 			]
 		);

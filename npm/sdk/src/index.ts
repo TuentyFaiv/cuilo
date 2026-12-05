@@ -19,7 +19,6 @@ export type {
 	ListingSource,
 	PackKind,
 	PieceKind,
-	Signer,
 	Tier,
 	Translations,
 } from "./directory/types.js";

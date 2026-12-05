@@ -4,6 +4,20 @@ title: Registro de cambios
 description: Qué hay de nuevo en cada versión de cuilo, empezando por 2.0.0-alpha.0, la reescritura que reemplaza a tfverse.
 ---
 
+## 2.0.0-beta.0 (2026-12-05)
+
+- cuilo 2 está en beta. Hasta la 2.0.0, los formatos y comandos todavía pueden cambiar, y aquí se enumera cada cambio incompatible y qué hacer.
+- Los packs oficiales `ui` y `backend` están en 0.3.0. De ahora en adelante, un pack oficial cuyos archivos cambian recibe una versión nueva. Las piezas que agregas vienen de 0.3.0, y las piezas que ya están en un proyecto conservan la versión con la que se generaron hasta que `cuilo update ui` o `cuilo update backend` las mueve, combinando tus ediciones. Consulta [Ejecuta una actualización](/es-mx/guides/updates/#ejecuta-una-actualización).
+- Todas las firmas son poscuánticas: cuilo firma y revisa packs, versiones y la lista de revocaciones con ML-DSA-87 (NIST FIPS 204) en lugar de minisign. Una firma es el archivo firmado con `.sig` agregado, como `acme-ui-1.2.0.tar.gz.sig` y `pack.sig`, y lleva su llave pública. Las llaves se nombran por su id de llave, el SHA-256 de la llave pública en 64 dígitos hexadecimales, así que `signing.keys`, `signing.revoked`, `packs.signers`, el `signer` de un listado, `CUILO_REVOCATIONS_KEY` y el `signer` que registra cuilo.lock guardan ids de llave. Las llaves y firmas de minisign se rechazan. Qué hacer:
+  - En tu configuración de usuario y en las políticas de equipo, cambia cada llave de minisign por el id de llave que su autor publica para la llave nueva.
+  - Si creas packs, haz una llave nueva con `cuilo pack keygen`, firma otra vez con `cuilo pack build --sign` y publica el id de llave. En CI, cambia el secreto `CUILO_PACK_KEY` por el archivo de la llave nueva, pon su id en la variable del repositorio `CUILO_KEY_ID` en lugar de `CUILO_PUBLIC_KEY` y corre `cuilo pack ci --force` para actualizar el workflow. Consulta [Firma un pack](/es-mx/packs/signing/).
+  - Si cuilo dice que un pack "was signed by the key RW…", el cuilo.lock del proyecto fija una llave de minisign: borra la línea `signer` de ese pack en cuilo.lock, y cuilo registra el id de la llave nueva la próxima vez que carga el pack.
+- Las instalaciones de 2.0.0-alpha.0 a 2.0.0-alpha.2 no pueden revisar las firmas nuevas de las versiones, así que `cuilo upgrade` y las actualizaciones automáticas se detienen ahí. Reinstala con el script de instalación, npm, Homebrew o `cargo install`. Consulta [Instalación](/es-mx/install/).
+- Los scripts de instalación revisan la firma ML-DSA-87 del binario con OpenSSL 3.5 o posterior en lugar de minisign: `CUILO_OPENSSL` nombra uno, y sin uno revisan solo el SHA-256, o no instalan nada con `CUILO_REQUIRE_SIGNATURE=1`. Consulta [Qué revisa cada canal](/es-mx/install/#qué-revisa-cada-canal).
+- `cuilo pack sign` firma una carpeta de pack en su lugar como `pack.sig`, para un pack que publicas como tag de git: revisa el pack como `cuilo pack build` y firma los archivos que contiene un origen `gh:` o `git:` del tag, y dice qué entradas tendría además la carpeta cargada por su ruta. Consulta [Firma un pack](/es-mx/packs/signing/#firma-un-pack).
+- `cargo binstall cuilo` se detiene con un error: solo puede revisar firmas de minisign, así que el crate de cuilo desactiva todas sus estrategias. Instala con `cargo install cuilo --locked`, y `cuilo upgrade` corre eso para una instalación de Cargo.
+- Las descargas por HTTPS prefieren el intercambio de llaves poscuántico X25519MLKEM768, que usan cuilo.dev, dl.cuilo.dev y las descargas de versiones de GitHub; los demás servidores usan X25519 como antes.
+
 ## 2.0.0-alpha.2 (2026-11-30)
 
 - `--install` solo ejecuta gestores de paquetes en un proyecto en el que confías, porque pueden ejecutar código del propio proyecto. En una terminal, cuilo pregunta una vez; con `--no-input` o `--json`, no cambia nada hasta que ejecutes `cuilo trust`. Consulta [Elige sin que cuilo pregunte](/es-mx/guides/dependencies/#elige-sin-que-cuilo-pregunte).

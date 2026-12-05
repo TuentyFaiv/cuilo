@@ -28,7 +28,7 @@
     },
     "npm/cli": {
       "name": "@cuilo/cli",
-      "version": "2.0.0-alpha.2",
+      "version": "2.0.0-beta.0",
       "bin": {
         "cuilo": "bin/cuilo.js",
       },

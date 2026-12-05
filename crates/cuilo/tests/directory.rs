@@ -12,7 +12,8 @@ use std::path::{Path, PathBuf};
 use assert_cmd::Command;
 use cuilo_core::directory::{Index, IndexedPack, Listing, Tier};
 use cuilo_core::{Pack, brand};
-use cuilo_packs::revocations::{Day, RELEASE_KEY, TEST_OFFLINE_VAR, cache_file_name, official_location};
+use cuilo_packs::revocations::{Day, TEST_OFFLINE_VAR, cache_file_name, official_location, release_key_id};
+use cuilo_packs::signing::SigningKey;
 use predicates::prelude::PredicateBooleanExt as _;
 use predicates::str::contains;
 
@@ -24,8 +25,9 @@ const TARBALL: &str = "https://github.com/acme/packs/releases/download/v1.0.0/ac
 /// revocation list signed by a key of its own, which revokes nothing at first.
 struct Listed {
 	dir: tempfile::TempDir,
+	/// The id of the key that signs the pack.
 	key: String,
-	revocations: minisign::KeyPair,
+	revocations: SigningKey,
 }
 
 impl Listed {
@@ -39,8 +41,8 @@ impl Listed {
 		if let Some(policy) = policy {
 			fs::write(dir.path().join("cuilo.policy.toml"), policy)?;
 		}
-		let pair = minisign::KeyPair::generate_unencrypted_keypair()?;
-		let key = pair.pk.to_base64();
+		let signer = SigningKey::generate()?;
+		let key = signer.public().id();
 		let files = BTreeMap::from([
 			(
 				"pack.toml".to_owned(),
@@ -56,19 +58,11 @@ impl Listed {
 			),
 		]);
 		let pack = Pack::from_files(files.clone())?;
-		let message = pack.signed_message();
-		let signature = minisign::sign(
-			Some(&pair.pk),
-			&pair.sk,
-			message.as_bytes(),
-			Some(message.trim_end()),
-			None,
-		)?
-		.into_string();
+		let signature = signer.sign(&pack.signed_comment(), b"")?.to_text();
 		let cached = dir.path().join(".home/cache/packs").join(pack.digest().hex());
 		for (path, bytes) in files
 			.iter()
-			.chain([(&"pack.minisig".to_owned(), &signature.clone().into_bytes())])
+			.chain([(&"pack.sig".to_owned(), &signature.clone().into_bytes())])
 		{
 			let file = cached.join(path);
 			fs::create_dir_all(file.parent().ok_or("no parent")?)?;
@@ -80,12 +74,11 @@ impl Listed {
 				"schema_version = 1\nnamespace = \"acme\"\nname = \"acme-ui\"\ndescription = \"Cards for Svelte.\"\nlicense = \"MIT\"\nmaintainers = [\"acme\"]\nsigner = \"{key}\"\n\n[source]\ngithub = \"acme/packs\"\n"
 			),
 		)?;
-		let id = cuilo_packs::signer_id(&key).ok_or("no key id")?;
-		let entry = IndexedPack::new(&listing, tier, &id, &[(pack, TARBALL.to_owned())])?;
+		let entry = IndexedPack::new(&listing, tier, &[(pack, TARBALL.to_owned())])?;
 		let listed = Self {
 			dir,
 			key,
-			revocations: minisign::KeyPair::generate_unencrypted_keypair()?,
+			revocations: SigningKey::generate()?,
 		};
 		listed.publish_revocations(1, &[])?;
 		fs::write(
@@ -107,16 +100,15 @@ impl Listed {
 	/// Publishes the revocation list `serial`, revoking `ids`, signed today as the revocations workflow signs it.
 	fn publish_revocations(&self, serial: u64, ids: &[&str]) -> TestResult {
 		let text = format!("serial {serial}\n{}\n", ids.join("\n"));
-		let signature = minisign::sign(
-			Some(&self.revocations.pk),
-			&self.revocations.sk,
-			text.as_bytes(),
-			Some(&format!("cuilo revoked-keys {serial} {}", Day::today())),
-			None,
-		)?
-		.into_string();
+		let signature = self
+			.revocations
+			.sign(
+				&format!("cuilo revoked-keys {serial} {}", Day::today()),
+				text.as_bytes(),
+			)?
+			.to_text();
 		fs::write(self.revocation_list(), &text)?;
-		fs::write(self.dir.path().join(".home/revoked-keys.txt.minisig"), signature)?;
+		fs::write(self.dir.path().join(".home/revoked-keys.txt.sig"), signature)?;
 		Ok(())
 	}
 
@@ -124,7 +116,7 @@ impl Listed {
 	fn revocation_cache(&self) -> PathBuf {
 		self.root().join(".home/cache").join(cache_file_name(
 			&self.revocation_list().to_string_lossy(),
-			&self.revocations.pk.to_base64(),
+			&self.revocations.public().id(),
 		))
 	}
 
@@ -133,13 +125,13 @@ impl Listed {
 		self
 			.root()
 			.join(".home/cache")
-			.join(cache_file_name(&official_location(), RELEASE_KEY))
+			.join(cache_file_name(&official_location(), &release_key_id()))
 	}
 
 	/// Leaves the revocation list unreachable, with the copy cuilo keeps of it downloaded 8 days ago.
 	fn revocations_unreachable_for_8_days(&self) -> TestResult {
 		let text = fs::read_to_string(self.revocation_list())?;
-		let signature = fs::read_to_string(self.dir.path().join(".home/revoked-keys.txt.minisig"))?;
+		let signature = fs::read_to_string(self.dir.path().join(".home/revoked-keys.txt.sig"))?;
 		let now = std::time::SystemTime::now()
 			.duration_since(std::time::UNIX_EPOCH)?
 			.as_secs();
@@ -170,8 +162,8 @@ impl Listed {
 	}
 
 	/// The key id of the key that signs the pack.
-	fn key_id(&self) -> Result<String, Box<dyn Error>> {
-		Ok(cuilo_packs::signer_id(&self.key).ok_or("no key id")?)
+	fn key_id(&self) -> String {
+		self.key.clone()
 	}
 
 	fn root(&self) -> &Path {
@@ -187,7 +179,7 @@ impl Listed {
 			.env(TEST_OFFLINE_VAR, "1")
 			.env("CUILO_DIRECTORY_URL", self.index())
 			.env("CUILO_REVOCATIONS_URL", self.revocation_list())
-			.env("CUILO_REVOCATIONS_KEY", self.revocations.pk.to_base64())
+			.env("CUILO_REVOCATIONS_KEY", self.revocations.public().id())
 			.env("CUILO_UPDATES", "off")
 			.env("NO_COLOR", "1")
 			.env_remove("LC_ALL")
@@ -384,7 +376,7 @@ fn agents_should_get_only_reviewed_packs_over_mcp_unless_they_ask_for_signed_one
 #[test]
 fn a_key_the_published_revocation_list_revokes_should_be_refused() -> TestResult {
 	let listed = Listed::new(Tier::Reviewed, None)?;
-	let id = listed.key_id()?;
+	let id = listed.key_id();
 	listed.publish_revocations(2, &[&id])?;
 
 	listed
