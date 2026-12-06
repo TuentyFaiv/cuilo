@@ -10,7 +10,7 @@ editUrl: false
 A pack listed in the community directory, as its author writes it in `listings/<namespace>/<name>.toml`. What the
 pack holds, such as its pieces and versions, is read from the pack itself, never from here.
 
-Editors can complete and check this file with its JSON Schema, [`listing.schema.json`](https://cuilo.dev/schemas/v2.0.0-beta.0/listing.schema.json). A listing is `listings/<namespace>/<name>.toml` in the community directory's repository; `cuilo pack publish --list` writes it with a first line `#:schema https://cuilo.dev/schemas/v2.0.0-beta.0/listing.schema.json`, which Taplo (Even Better TOML) and Tombi read. [List a pack](/packs/directory/) explains how listings are checked and merged. Other versions are listed in [JSON Schemas](/reference/schemas/).
+Editors can complete and check this file with its JSON Schema, [`listing.schema.json`](https://cuilo.dev/schemas/v2.0.0-beta.1/listing.schema.json). A listing is `listings/<namespace>/<name>.toml` in the community directory's repository; `cuilo pack publish --list` writes it with a first line `#:schema https://cuilo.dev/schemas/v2.0.0-beta.1/listing.schema.json`, which Taplo (Even Better TOML) and Tombi read. [List a pack](/packs/directory/) explains how listings are checked and merged. Other versions are listed in [JSON Schemas](/reference/schemas/).
 
 ## Fields
 

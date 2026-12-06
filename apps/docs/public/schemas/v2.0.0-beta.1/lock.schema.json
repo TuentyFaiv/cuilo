@@ -1,0 +1,314 @@
+{
+  "$defs": {
+    "Digest": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "FileRecord": {
+      "additionalProperties": false,
+      "description": "A generated file and the hash of the version cuilo wrote.",
+      "properties": {
+        "base": {
+          "$ref": "#/$defs/Digest",
+          "description": "Hash of the original generated content."
+        },
+        "path": {
+          "$ref": "#/$defs/RelPath",
+          "description": "Project-relative path."
+        }
+      },
+      "required": [
+        "path",
+        "base"
+      ],
+      "type": "object"
+    },
+    "Instance": {
+      "additionalProperties": false,
+      "description": "One generated piece.",
+      "properties": {
+        "file": {
+          "description": "Files the piece created.",
+          "items": {
+            "$ref": "#/$defs/FileRecord"
+          },
+          "type": "array"
+        },
+        "id": {
+          "description": "Stable id, derived from pack, piece and inputs.",
+          "type": "string"
+        },
+        "inputs": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Value"
+          },
+          "description": "Input values, defaults included, of the inputs that apply to `variant`; the piece's other inputs are left out.",
+          "type": "object"
+        },
+        "pack": {
+          "$ref": "#/$defs/Name",
+          "description": "Pack it came from."
+        },
+        "pack_version": {
+          "$ref": "#/$defs/SemVer",
+          "description": "Version of that pack it was generated with."
+        },
+        "patch": {
+          "description": "Regions the piece inserted into existing files, and the text there it relies on.",
+          "items": {
+            "$ref": "#/$defs/PatchRecord"
+          },
+          "type": "array"
+        },
+        "piece": {
+          "$ref": "#/$defs/Name",
+          "description": "Piece within that pack."
+        },
+        "stack": {
+          "$ref": "#/$defs/Stack",
+          "description": "Stack facts used, so the original can be rendered again; `import_style`, e.g. `[\"imports-js\"]`, keeps\nrelative imports written the same way on every update, and is absent for pieces that aren't JavaScript\nor TypeScript."
+        },
+        "target": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RelPath"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Output folder used; absent for the project root."
+        },
+        "variant": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Name"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Variant used, if any."
+        },
+        "wired": {
+          "description": "Whether cuilo applied the patches of the piece's wiring steps, which updates then keep up to date;\n`false` when absent, and updates never wire an instance that is not.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "pack",
+        "pack_version",
+        "piece"
+      ],
+      "type": "object"
+    },
+    "Location": {
+      "additionalProperties": false,
+      "description": "Where a patch inserted a region, by the text on either side of it, which tells it apart from the same text\nelsewhere in the file; regions other patches inserted right next to it are left out.",
+      "properties": {
+        "after": {
+          "$ref": "#/$defs/Digest",
+          "description": "Hash of the two lines after the region, from it."
+        },
+        "before": {
+          "$ref": "#/$defs/Digest",
+          "description": "Hash of the two lines before the region, up to it."
+        }
+      },
+      "required": [
+        "before",
+        "after"
+      ],
+      "type": "object"
+    },
+    "Name": {
+      "pattern": "^[a-z](?:[a-z0-9]|-(?=[a-z0-9])){0,63}$",
+      "type": "string"
+    },
+    "PackRecord": {
+      "additionalProperties": false,
+      "description": "A pack the project uses.",
+      "properties": {
+        "attested": {
+          "description": "GitHub repository, `owner/name`, whose attestation of the release tarball cuilo verified with `gh`, e.g.\n`acme/packs`; this version loads again only from an attested release tarball, and later versions need an\nattestation from the same repository.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "digest": {
+          "$ref": "#/$defs/Digest",
+          "description": "SHA-256 of every file in the pack, or of the registry items it was built from; a different hash for the same\nversion is refused."
+        },
+        "name": {
+          "$ref": "#/$defs/Name",
+          "description": "Name from its `pack.toml`."
+        },
+        "requires": {
+          "description": "The packs its `[requires]` names, each with the versions it accepts and the pack it resolved to, whose own\nrecord holds the version, digest and signer. A pack the project has no pieces from stays only while a pack\nrequires it.",
+          "items": {
+            "$ref": "#/$defs/RequiredPack"
+          },
+          "type": "array"
+        },
+        "signer": {
+          "description": "Id of the key that signed it, as in the user config's `signing.keys`; later versions need the same key.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "description": "Where it came from, e.g. `gh:acme/packs@v1.2.0` or `path:./packs/mine`; absent for a folder given by absolute path.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "$ref": "#/$defs/SemVer",
+          "description": "Version from its `pack.toml`."
+        }
+      },
+      "required": [
+        "name",
+        "version",
+        "digest"
+      ],
+      "type": "object"
+    },
+    "PackRef": {
+      "description": "`@namespace/pack`, a pack in a namespace of the project's `sources`, or `official:<name>`, a pack built into cuilo.",
+      "pattern": "^(?:@[a-z](?:[a-z0-9]|-(?=[a-z0-9])){0,63}/[a-z](?:[a-z0-9]|-(?=[a-z0-9])){0,63}|official:[a-z](?:[a-z0-9]|-(?=[a-z0-9])){0,63})$",
+      "type": "string"
+    },
+    "PatchRecord": {
+      "additionalProperties": false,
+      "description": "The text one of the piece's patches inserted into an existing file, or found there and relies on.",
+      "properties": {
+        "file": {
+          "$ref": "#/$defs/RelPath",
+          "description": "Project-relative path of the edited file."
+        },
+        "inserted": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Location"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where the patch inserted the text; absent when the file already had it, so removing or updating the piece\nleaves it."
+        },
+        "region": {
+          "$ref": "#/$defs/Digest",
+          "description": "Hash of the text."
+        }
+      },
+      "required": [
+        "file",
+        "region"
+      ],
+      "type": "object"
+    },
+    "RelPath": {
+      "description": "Relative path with `/` separators; no `.`, `..` or absolute paths.",
+      "maxLength": 1024,
+      "minLength": 1,
+      "type": "string"
+    },
+    "RequiredPack": {
+      "additionalProperties": false,
+      "description": "A pack that another pack requires, and the pack it resolved to.",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/Name",
+          "description": "Name of the pack it resolved to."
+        },
+        "range": {
+          "$ref": "#/$defs/VersionRange",
+          "description": "The versions it accepts, e.g. `^1.2`; updates keep the pack within it."
+        },
+        "source": {
+          "$ref": "#/$defs/PackRef",
+          "description": "As the requiring pack's `[requires]` names it, e.g. `@acme/base` or `official:ui`."
+        }
+      },
+      "required": [
+        "source",
+        "range",
+        "name"
+      ],
+      "type": "object"
+    },
+    "SemVer": {
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-((?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$",
+      "type": "string"
+    },
+    "Stack": {
+      "additionalProperties": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array",
+        "uniqueItems": true
+      },
+      "description": "Detected or configured stack facts, e.g. `framework = {react, next}`.",
+      "type": "object"
+    },
+    "Value": {
+      "anyOf": [
+        {
+          "description": "For `bool` inputs.",
+          "type": "boolean"
+        },
+        {
+          "description": "For `number` inputs.",
+          "format": "int64",
+          "type": "integer"
+        },
+        {
+          "description": "For `string` and `enum` inputs.",
+          "type": "string"
+        }
+      ],
+      "description": "A value given to a piece input."
+    },
+    "VersionRange": {
+      "description": "Versions in Cargo's syntax, e.g. `^1.2`, `~1.2.3` or `>=1.0, <3`; a bare `1.2` means `^1.2`.",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`cuilo.lock`: what cuilo generated, so updates can merge with local edits; commit it.",
+  "properties": {
+    "instance": {
+      "description": "Generated pieces, one per pack, piece and inputs.",
+      "items": {
+        "$ref": "#/$defs/Instance"
+      },
+      "type": "array"
+    },
+    "pack": {
+      "description": "Packs the project uses, pinned by content hash: those it generated pieces from, and the packs they require.",
+      "items": {
+        "$ref": "#/$defs/PackRecord"
+      },
+      "type": "array"
+    },
+    "version": {
+      "description": "Format version; must be `1`.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "version"
+  ],
+  "title": "Lockfile",
+  "type": "object"
+}

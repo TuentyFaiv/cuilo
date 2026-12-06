@@ -9,7 +9,7 @@ editUrl: false
 
 `piece.toml`: one piece's inputs, templates and patches.
 
-Editors can complete and check this file with its JSON Schema, [`piece.schema.json`](https://cuilo.dev/schemas/v2.0.0-beta.0/piece.schema.json). `cuilo pack capture` starts the manifests it writes with `#:schema https://cuilo.dev/schemas/v2.0.0-beta.0/piece.schema.json`, which Taplo (Even Better TOML) and Tombi read; add that line to the manifests you write yourself. Other versions are listed in [JSON Schemas](/reference/schemas/).
+Editors can complete and check this file with its JSON Schema, [`piece.schema.json`](https://cuilo.dev/schemas/v2.0.0-beta.1/piece.schema.json). `cuilo pack capture` starts the manifests it writes with `#:schema https://cuilo.dev/schemas/v2.0.0-beta.1/piece.schema.json`, which Taplo (Even Better TOML) and Tombi read; add that line to the manifests you write yourself. Other versions are listed in [JSON Schemas](/reference/schemas/).
 
 ## Fields
 
