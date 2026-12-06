@@ -1,0 +1,630 @@
+{
+  "$defs": {
+    "Derived": {
+      "additionalProperties": false,
+      "description": "A default derived from another input.",
+      "properties": {
+        "from": {
+          "description": "The other input.",
+          "type": "string"
+        },
+        "transform": {
+          "$ref": "#/$defs/Transform",
+          "description": "What is done to its value."
+        }
+      },
+      "required": [
+        "from",
+        "transform"
+      ],
+      "type": "object"
+    },
+    "Described": {
+      "additionalProperties": false,
+      "description": "A description and nothing else, as translations carry it.",
+      "properties": {
+        "description": {
+          "description": "The text.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "description"
+      ],
+      "type": "object"
+    },
+    "Digest": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "Ecosystem": {
+      "description": "A package registry.",
+      "oneOf": [
+        {
+          "const": "npm",
+          "description": "npm (`package.json`), also used by Bun, pnpm, Yarn and Deno.",
+          "type": "string"
+        },
+        {
+          "const": "cargo",
+          "description": "crates.io (`Cargo.toml`).",
+          "type": "string"
+        },
+        {
+          "const": "pypi",
+          "description": "The Python Package Index (`pyproject.toml`).",
+          "type": "string"
+        },
+        {
+          "const": "go",
+          "description": "Go modules (`go.mod`).",
+          "type": "string"
+        },
+        {
+          "const": "pub",
+          "description": "pub.dev (`pubspec.yaml`).",
+          "type": "string"
+        },
+        {
+          "const": "rubygems",
+          "description": "The Ruby gem registry (`Gemfile`).",
+          "type": "string"
+        },
+        {
+          "const": "packagist",
+          "description": "Packagist (`composer.json`).",
+          "type": "string"
+        }
+      ]
+    },
+    "Fact": {
+      "description": "A kind of project fact.",
+      "oneOf": [
+        {
+          "const": "framework",
+          "description": "e.g. `react`, `svelte`, `express`.",
+          "type": "string"
+        },
+        {
+          "const": "language",
+          "description": "e.g. `typescript`, `rust`.",
+          "type": "string"
+        },
+        {
+          "const": "runtime",
+          "description": "e.g. `node`, `bun`, `deno`, `tokio`.",
+          "type": "string"
+        },
+        {
+          "const": "database",
+          "description": "The library whose conventions database code follows: ORMs, ODMs and query builders,\ne.g. `prisma`, `diesel`, `activerecord`. Drivers, SQL and schema files are not part of it.",
+          "type": "string"
+        },
+        {
+          "const": "styling",
+          "description": "e.g. `tailwind`, `stylex`.",
+          "type": "string"
+        },
+        {
+          "const": "package_manager",
+          "description": "e.g. `bun`, `pnpm`, `cargo`.",
+          "type": "string"
+        },
+        {
+          "const": "testing",
+          "description": "Test libraries the project installed, e.g. `vitest`, `jest`, `pytest`; built-in runners are not listed.",
+          "type": "string"
+        },
+        {
+          "const": "formatter",
+          "description": "Formatters and fixing linters the project uses, e.g. `biome`, `prettier`, `eslint`, `ruff`, `rustfmt`.",
+          "type": "string"
+        },
+        {
+          "const": "import_style",
+          "description": "How generated JavaScript and TypeScript write relative imports: `imports-extensionless` (`./foo`),\n`imports-js` (`./foo.js`) or `imports-ts` (`./foo.ts`), from the `tsconfig.json` that governs the\noutput folder, or Deno.",
+          "type": "string"
+        }
+      ]
+    },
+    "IndexedDependency": {
+      "additionalProperties": false,
+      "description": "A package a piece may add.",
+      "properties": {
+        "dev": {
+          "description": "Whether it is a development dependency.",
+          "type": "boolean"
+        },
+        "ecosystem": {
+          "$ref": "#/$defs/Ecosystem",
+          "description": "Its registry."
+        },
+        "name": {
+          "description": "Its name.",
+          "type": "string"
+        },
+        "variants": {
+          "description": "The variants that add it; empty for every one.",
+          "items": {
+            "$ref": "#/$defs/Name"
+          },
+          "type": "array"
+        },
+        "version": {
+          "description": "The versions it requires.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ecosystem",
+        "name",
+        "version",
+        "dev",
+        "variants"
+      ],
+      "type": "object"
+    },
+    "IndexedInput": {
+      "additionalProperties": false,
+      "description": "One input of a piece.",
+      "properties": {
+        "choices": {
+          "description": "An enum's choices.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "default": {
+          "description": "The value it takes when none is given: a string, `true` or `false`, or a number."
+        },
+        "derived": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Derived"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A default taken from another input."
+        },
+        "description": {
+          "description": "From its `piece.toml`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "The input name.",
+          "type": "string"
+        },
+        "required": {
+          "description": "Whether `cuilo add` needs a value for it.",
+          "type": "boolean"
+        },
+        "translations": {
+          "additionalProperties": false,
+          "description": "Its description in other languages, by locale.",
+          "patternProperties": {
+            "^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$": {
+              "$ref": "#/$defs/Described"
+            }
+          },
+          "type": "object"
+        },
+        "type": {
+          "$ref": "#/$defs/InputKind",
+          "description": "`string`, `bool`, `enum` or `number`."
+        },
+        "variants": {
+          "description": "The variants it applies to; empty for every one.",
+          "items": {
+            "$ref": "#/$defs/Name"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "type",
+        "required",
+        "variants"
+      ],
+      "type": "object"
+    },
+    "IndexedPack": {
+      "additionalProperties": false,
+      "description": "One listed pack.",
+      "properties": {
+        "description": {
+          "description": "From the listing.",
+          "type": "string"
+        },
+        "homepage": {
+          "description": "From the listing.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "`<namespace>/<name>`, e.g. `acme/acme-ui`.",
+          "type": "string"
+        },
+        "kinds": {
+          "description": "What the newest version is for.",
+          "items": {
+            "$ref": "#/$defs/PackKind"
+          },
+          "type": "array"
+        },
+        "license": {
+          "description": "From the listing, which matches every version's `pack.toml`.",
+          "type": "string"
+        },
+        "maintainers": {
+          "description": "From the listing.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "$ref": "#/$defs/Name",
+          "description": "The pack name, from the listing and every version's `pack.toml`."
+        },
+        "namespace": {
+          "description": "The namespace, from the listing.",
+          "type": "string"
+        },
+        "permissions": {
+          "$ref": "#/$defs/IndexedPermissions",
+          "description": "The newest version's permissions."
+        },
+        "pieces": {
+          "description": "The newest version's pieces, by name.",
+          "items": {
+            "$ref": "#/$defs/IndexedPiece"
+          },
+          "type": "array"
+        },
+        "signer": {
+          "description": "The id of the key that signed every version, from the listing.",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/ListingSource",
+          "description": "The listing's source."
+        },
+        "stacks": {
+          "description": "The frameworks, or else languages, the newest version's variants are for, e.g. `[\"react\", \"svelte\"]`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "tier": {
+          "$ref": "#/$defs/Tier",
+          "description": "How far the directory vouches for it."
+        },
+        "translations": {
+          "additionalProperties": false,
+          "description": "The pack's own descriptions in other languages, from its newest version's `pack.toml`, by locale.",
+          "patternProperties": {
+            "^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$": {
+              "$ref": "#/$defs/Described"
+            }
+          },
+          "type": "object"
+        },
+        "versions": {
+          "description": "Every verified version, newest first.",
+          "items": {
+            "$ref": "#/$defs/IndexedVersion"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "namespace",
+        "name",
+        "tier",
+        "description",
+        "license",
+        "maintainers",
+        "source",
+        "signer",
+        "kinds",
+        "stacks",
+        "permissions",
+        "versions",
+        "pieces"
+      ],
+      "type": "object"
+    },
+    "IndexedPermissions": {
+      "additionalProperties": false,
+      "description": "What a pack may do in a project.",
+      "properties": {
+        "dependencies": {
+          "description": "Whether its pieces may add packages.",
+          "type": "boolean"
+        },
+        "write": {
+          "description": "Globs of the paths it may write.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "write",
+        "dependencies"
+      ],
+      "type": "object"
+    },
+    "IndexedPiece": {
+      "additionalProperties": false,
+      "description": "One piece of a pack's newest version.",
+      "properties": {
+        "dependencies": {
+          "description": "The packages it may add.",
+          "items": {
+            "$ref": "#/$defs/IndexedDependency"
+          },
+          "type": "array"
+        },
+        "description": {
+          "description": "From its `piece.toml`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "inputs": {
+          "description": "Its inputs, `name` first, then by name.",
+          "items": {
+            "$ref": "#/$defs/IndexedInput"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "$ref": "#/$defs/PieceKind",
+          "description": "What it is for."
+        },
+        "name": {
+          "$ref": "#/$defs/Name",
+          "description": "The piece name."
+        },
+        "needs": {
+          "description": "Project facts beyond the stack that every variant needs, e.g. `database`.",
+          "items": {
+            "$ref": "#/$defs/Fact"
+          },
+          "type": "array"
+        },
+        "translations": {
+          "additionalProperties": false,
+          "description": "Its description in other languages, by locale.",
+          "patternProperties": {
+            "^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$": {
+              "$ref": "#/$defs/Described"
+            }
+          },
+          "type": "object"
+        },
+        "variants": {
+          "description": "Its variants' names, in the order it declares them.",
+          "items": {
+            "$ref": "#/$defs/Name"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "inputs",
+        "variants",
+        "needs",
+        "dependencies"
+      ],
+      "type": "object"
+    },
+    "IndexedVersion": {
+      "additionalProperties": false,
+      "description": "One verified version.",
+      "properties": {
+        "digest": {
+          "$ref": "#/$defs/Digest",
+          "description": "SHA-256 of its files, as `cuilo.lock` pins it."
+        },
+        "source": {
+          "description": "The `https://` tarball it loads from, with its signature beside it.",
+          "type": "string"
+        },
+        "version": {
+          "$ref": "#/$defs/SemVer",
+          "description": "From its `pack.toml`."
+        }
+      },
+      "required": [
+        "version",
+        "source",
+        "digest"
+      ],
+      "type": "object"
+    },
+    "InputKind": {
+      "description": "An input's kind.",
+      "oneOf": [
+        {
+          "const": "string",
+          "description": "Text.",
+          "type": "string"
+        },
+        {
+          "const": "bool",
+          "description": "`true` or `false`.",
+          "type": "string"
+        },
+        {
+          "const": "enum",
+          "description": "One of its choices.",
+          "type": "string"
+        },
+        {
+          "const": "number",
+          "description": "A whole number.",
+          "type": "string"
+        }
+      ]
+    },
+    "ListingSource": {
+      "additionalProperties": false,
+      "description": "Where a listed pack's versions are: a GitHub repository whose version tags each have a release, or a list of\ntarballs.",
+      "properties": {
+        "folder": {
+          "description": "With `github`, the pack's folder in the repository, which sets its tags as `cuilo pack publish` names them:\n`v1.2.0` at the top, `ui/v1.2.0` for `packs/ui`, and `<name>/v1.2.0` for any other folder.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "github": {
+          "description": "A GitHub repository, `owner/name`, whose version tags each have the release `cuilo pack publish` creates: the\ntarball `<name>-<version>.tar.gz` and its `.sig`. Set this or `tarballs`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tarballs": {
+          "description": "`https://` URLs of `.tar.gz` or `.tgz` files, one per version, each with its signature at the same URL plus\n`.sig`. Set this or `github`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "Name": {
+      "pattern": "^[a-z](?:[a-z0-9]|-(?=[a-z0-9])){0,63}$",
+      "type": "string"
+    },
+    "PackKind": {
+      "description": "What a pack is for.",
+      "oneOf": [
+        {
+          "const": "ui",
+          "description": "User interface code, such as components, screens and their styles, on any platform.",
+          "type": "string"
+        },
+        {
+          "const": "backend",
+          "description": "Server code, such as HTTP routes, middleware, errors and database access.",
+          "type": "string"
+        },
+        {
+          "const": "mobile",
+          "description": "Code for phone and tablet apps, e.g. with Swift, Flutter or Jetpack Compose.",
+          "type": "string"
+        },
+        {
+          "const": "desktop",
+          "description": "Code for desktop apps on Windows, macOS or Linux, e.g. with Flutter, Compose Multiplatform or Dioxus.",
+          "type": "string"
+        }
+      ]
+    },
+    "PieceKind": {
+      "description": "What a piece is for.",
+      "oneOf": [
+        {
+          "const": "piece",
+          "description": "A code module such as a component, model or middleware.",
+          "type": "string"
+        },
+        {
+          "const": "preset",
+          "description": "A saved set of answers for other pieces.",
+          "type": "string"
+        },
+        {
+          "const": "config",
+          "description": "Project configuration such as lint or CI settings.",
+          "type": "string"
+        }
+      ]
+    },
+    "SemVer": {
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-((?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$",
+      "type": "string"
+    },
+    "Tier": {
+      "description": "How far the directory vouches for a pack, lowest first.",
+      "oneOf": [
+        {
+          "const": "signed",
+          "description": "Every version is signed by the key its listing pins, and the listing passed every automatic check, but no one\nreviewed it.",
+          "type": "string"
+        },
+        {
+          "const": "reviewed",
+          "description": "The directory's maintainer also reviewed the listing and its publisher, with the key it has now.",
+          "type": "string"
+        }
+      ]
+    },
+    "Transform": {
+      "description": "A change made to one input's value to give another's default.",
+      "oneOf": [
+        {
+          "const": "plural",
+          "description": "The English plural of the last word, keeping its case and the rest of the value: `blog-post` →\n`blog-posts`, `Category` → `Categories`, `box` → `boxes`, `person` → `people`. Words that are already\nplural or have no plural, like `news`, stay as they are.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The community directory's published index.",
+  "properties": {
+    "commit": {
+      "description": "The commit of the listings it was built from, if known.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "packs": {
+      "description": "Every listed pack with at least one verified version, by id.",
+      "items": {
+        "$ref": "#/$defs/IndexedPack"
+      },
+      "type": "array"
+    },
+    "repository": {
+      "description": "The directory repository it was built from, `owner/name`.",
+      "type": "string"
+    },
+    "schema_version": {
+      "description": "Format version; `1`.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version",
+    "repository",
+    "packs"
+  ],
+  "title": "Index",
+  "type": "object"
+}

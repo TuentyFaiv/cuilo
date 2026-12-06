@@ -76,38 +76,53 @@ fn release(dir: &Path, binary: &str, served: &Served) -> Result<PathBuf, Box<dyn
 	Ok(release)
 }
 
+/// The full path of an OpenSSL on this machine that checks ML-DSA-87 signatures, from where the install scripts
+/// look for one; install.sh runs with a `PATH` of its own, so a bare `openssl` could be another.
+fn openssl() -> Option<String> {
+	let (on_path, others) = if cfg!(windows) {
+		let programs = std::env::var("ProgramFiles").unwrap_or_default();
+		(
+			Command::new("where.exe").arg("openssl").output(),
+			vec![
+				format!(r"{programs}\Git\mingw64\bin\openssl.exe"),
+				format!(r"{programs}\Git\usr\bin\openssl.exe"),
+			],
+		)
+	} else {
+		(
+			Command::new("sh").args(["-c", "command -v openssl"]).output(),
+			vec![
+				"/opt/homebrew/opt/openssl@3/bin/openssl".to_owned(),
+				"/usr/local/opt/openssl@3/bin/openssl".to_owned(),
+			],
+		)
+	};
+	let on_path = on_path
+		.ok()
+		.and_then(|output| {
+			Some(
+				String::from_utf8_lossy(&output.stdout)
+					.lines()
+					.next()?
+					.trim()
+					.to_owned(),
+			)
+		})
+		.filter(|path| Path::new(path).is_absolute());
+	on_path.into_iter().chain(others).find(|candidate| {
+		Command::new(candidate)
+			.args(["list", "-signature-algorithms"])
+			.output()
+			.is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains("ML-DSA-87"))
+	})
+}
+
 #[cfg(unix)]
 mod shell {
 	use std::io::Write as _;
 	use std::process::{Output, Stdio};
 
 	use super::*;
-
-	/// The full path of an OpenSSL on this machine that checks ML-DSA-87 signatures, as install.sh looks for one;
-	/// the scripts run with a `PATH` of their own, so a bare `openssl` could be another.
-	fn openssl() -> Option<String> {
-		let on_path = Command::new("sh")
-			.args(["-c", "command -v openssl"])
-			.output()
-			.ok()
-			.map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
-			.filter(|path| path.starts_with('/'));
-		on_path
-			.into_iter()
-			.chain(
-				[
-					"/opt/homebrew/opt/openssl@3/bin/openssl",
-					"/usr/local/opt/openssl@3/bin/openssl",
-				]
-				.map(str::to_owned),
-			)
-			.find(|candidate| {
-				Command::new(candidate)
-					.args(["list", "-signature-algorithms"])
-					.output()
-					.is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains("ML-DSA-87"))
-			})
-	}
 
 	/// The binary install.sh picks on this machine.
 	fn binary() -> String {
@@ -410,64 +425,206 @@ mod shell {
 	}
 }
 
-/// Runs install.ps1 on Windows, and elsewhere when `CUILO_TEST_PWSH` names a PowerShell.
-#[test]
-fn install_ps1_should_install_a_checked_binary_with_a_receipt() -> TestResult {
-	let pwsh = match std::env::var("CUILO_TEST_PWSH") {
-		Ok(pwsh) => pwsh,
-		Err(_) if cfg!(windows) => "pwsh".to_owned(),
-		Err(_) => return Ok(()),
-	};
-	let arch = if std::env::consts::ARCH == "aarch64" {
-		"aarch64"
-	} else {
-		"x86_64"
-	};
-	let binary = format!("cuilo-{arch}-pc-windows-msvc.exe");
-	for tamper in [false, true] {
-		let dir = tempfile::tempdir()?;
-		let release = release(
-			dir.path(),
-			&binary,
-			&Served {
-				tamper,
-				..Served::default()
-			},
-		)?;
+/// install.ps1, run on Windows, and elsewhere when `CUILO_TEST_PWSH` names a PowerShell.
+mod powershell {
+	use std::process::Output;
+
+	use super::*;
+
+	fn pwsh() -> Option<String> {
+		match std::env::var("CUILO_TEST_PWSH") {
+			Ok(pwsh) => Some(pwsh),
+			Err(_) if cfg!(windows) => Some("pwsh".to_owned()),
+			Err(_) => None,
+		}
+	}
+
+	fn arch() -> &'static str {
+		if std::env::consts::ARCH == "aarch64" {
+			"aarch64"
+		} else {
+			"x86_64"
+		}
+	}
+
+	/// The binary install.ps1 picks for [`arch`].
+	fn binary() -> String {
+		format!("cuilo-{}-pc-windows-msvc.exe", arch())
+	}
+
+	/// Runs `script` with downloads served from `release`, and no OpenSSL unless `env` names one.
+	fn run(
+		pwsh: &str,
+		dir: &Path,
+		script: &Path,
+		release: &Path,
+		env: &[(&str, &str)],
+	) -> Result<Output, Box<dyn Error>> {
 		let mock = "function Invoke-WebRequest { param([string]$Uri, [string]$OutFile, [switch]$UseBasicParsing, [int]$MaximumRedirection) \
 			$file = Join-Path $env:CUILO_TEST_RELEASE ($Uri -split '/')[-1]; \
 			if (-not (Test-Path $file)) { throw \"404 $Uri\" }; Copy-Item $file $OutFile }";
-		let output = Command::new(&pwsh)
+		let mut command = Command::new(pwsh);
+		command
 			.args(["-NoProfile", "-NonInteractive", "-Command"])
-			.arg(format!("{mock}; & '{}'", script("install.ps1").display()))
-			.env("CUILO_TEST_RELEASE", &release)
-			.env("CUILO_INSTALL", dir.path().join("cuilo"))
+			.arg(format!("{mock}; & '{}'", script.display()))
+			.env("CUILO_TEST_RELEASE", release)
+			.env("CUILO_INSTALL", dir.join("cuilo"))
 			.env("CUILO_NO_MODIFY_PATH", "1")
 			.env(
 				"PROCESSOR_ARCHITECTURE",
-				if arch == "aarch64" { "ARM64" } else { "AMD64" },
+				if arch() == "aarch64" { "ARM64" } else { "AMD64" },
 			)
 			.env_remove("PROCESSOR_ARCHITEW6432")
-			.env("CUILO_OPENSSL", dir.path().join("no-openssl"))
+			.env("CUILO_OPENSSL", dir.join("no-openssl"))
 			.env_remove("CUILO_VERSION")
-			.env_remove("CUILO_REQUIRE_SIGNATURE")
-			.output()?;
-		let text = format!(
+			.env_remove("CUILO_REQUIRE_SIGNATURE");
+		for (name, value) in env {
+			command.env(name, value);
+		}
+		Ok(command.output()?)
+	}
+
+	/// A copy of install.ps1 that carries [`test_key`], run with `openssl` and signatures required.
+	fn install_signed(pwsh: &str, dir: &Path, release: &Path, openssl: &str) -> Result<Output, Box<dyn Error>> {
+		let text = fs::read_to_string(script("install.ps1"))?;
+		let key_line = text
+			.lines()
+			.find(|line| line.starts_with("$ReleaseKey = "))
+			.ok_or("install.ps1 has no $ReleaseKey line")?;
+		let copy = dir.join("install.ps1");
+		fs::write(
+			&copy,
+			text.replacen(
+				key_line,
+				&format!("$ReleaseKey = '{}'", test_key()?.public().to_text()),
+				1,
+			),
+		)?;
+		run(
+			pwsh,
+			dir,
+			&copy,
+			release,
+			&[("CUILO_REQUIRE_SIGNATURE", "1"), ("CUILO_OPENSSL", openssl)],
+		)
+	}
+
+	fn text(output: &Output) -> String {
+		format!(
 			"{}{}",
 			String::from_utf8_lossy(&output.stdout),
 			String::from_utf8_lossy(&output.stderr)
-		);
-		let installed = dir.path().join("cuilo/bin");
-		if tamper {
-			assert!(!output.status.success(), "{text}");
-			assert!(text.contains("does not match SHA256SUMS"), "{text}");
-			assert!(!installed.join("cuilo.exe").exists());
-		} else {
-			assert!(output.status.success(), "{text}");
-			assert!(text.contains(&format!("Installed cuilo {VERSION}")), "{text}");
-			let receipt = fs::read_to_string(installed.join(brand::INSTALL_RECEIPT))?;
-			assert!(receipt.contains(VERSION), "{receipt}");
-		}
+		)
 	}
-	Ok(())
+
+	fn installed(dir: &Path) -> PathBuf {
+		dir.join("cuilo").join("bin").join("cuilo.exe")
+	}
+
+	#[test]
+	fn install_ps1_should_install_a_checked_binary_with_a_receipt() -> TestResult {
+		let Some(pwsh) = pwsh() else { return Ok(()) };
+		for tamper in [false, true] {
+			let dir = tempfile::tempdir()?;
+			let release = release(
+				dir.path(),
+				&binary(),
+				&Served {
+					tamper,
+					..Served::default()
+				},
+			)?;
+			let output = run(&pwsh, dir.path(), &script("install.ps1"), &release, &[])?;
+			let text = text(&output);
+			if tamper {
+				assert!(!output.status.success(), "{text}");
+				assert!(text.contains("does not match SHA256SUMS"), "{text}");
+				assert!(!installed(dir.path()).exists());
+			} else {
+				assert!(output.status.success(), "{text}");
+				assert!(text.contains(&format!("Installed cuilo {VERSION}")), "{text}");
+				let receipt = fs::read_to_string(dir.path().join("cuilo/bin").join(brand::INSTALL_RECEIPT))?;
+				assert!(receipt.contains(VERSION), "{receipt}");
+			}
+		}
+		Ok(())
+	}
+
+	#[test]
+	fn install_ps1_should_check_the_signature_names_this_version_and_file() -> TestResult {
+		let Some(pwsh) = pwsh() else { return Ok(()) };
+		let Some(openssl) = openssl() else {
+			eprintln!("skipped: no OpenSSL here checks ML-DSA-87 signatures");
+			return Ok(());
+		};
+		let good = tempfile::tempdir()?;
+		let folder = release(
+			good.path(),
+			&binary(),
+			&Served {
+				signed_as: Some(format!("cuilo {VERSION} {}", binary())),
+				..Served::default()
+			},
+		)?;
+		let output = install_signed(&pwsh, good.path(), &folder, &openssl)?;
+		assert!(output.status.success(), "{}", text(&output));
+		assert!(
+			text(&output).contains("ML-DSA-87 signature and SHA-256 checked"),
+			"{}",
+			text(&output)
+		);
+
+		let old = tempfile::tempdir()?;
+		let folder = release(
+			old.path(),
+			&binary(),
+			&Served {
+				signed_as: Some("cuilo 0.0.1 cuilo-elsewhere".to_owned()),
+				..Served::default()
+			},
+		)?;
+		let output = install_signed(&pwsh, old.path(), &folder, &openssl)?;
+		assert!(!output.status.success());
+		assert!(text(&output).contains("is signed as `cuilo 0.0.1"), "{}", text(&output));
+		assert!(!installed(old.path()).exists());
+
+		let unsigned = tempfile::tempdir()?;
+		let folder = release(unsigned.path(), &binary(), &Served::default())?;
+		let output = install_signed(&pwsh, unsigned.path(), &folder, &openssl)?;
+		assert!(!output.status.success());
+		assert!(text(&output).contains("404"), "{}", text(&output));
+		assert!(!installed(unsigned.path()).exists());
+		Ok(())
+	}
+
+	#[test]
+	fn install_ps1_should_refuse_a_binary_another_key_signed() -> TestResult {
+		let Some(pwsh) = pwsh() else { return Ok(()) };
+		let Some(openssl) = openssl() else {
+			eprintln!("skipped: no OpenSSL here checks ML-DSA-87 signatures");
+			return Ok(());
+		};
+		let dir = tempfile::tempdir()?;
+		let release = release(dir.path(), &binary(), &Served::default())?;
+		let other = SigningKey::generate()?;
+		let bytes = fs::read(release.join(binary()))?;
+		let forged = other.sign(&format!("cuilo {VERSION} {}", binary()), &bytes)?.to_text();
+		let swapped_back = forged.replace(&other.public().to_text(), &test_key()?.public().to_text());
+		fs::write(release.join(format!("{}.sig", binary())), &forged)?;
+
+		let output = install_signed(&pwsh, dir.path(), &release, &openssl)?;
+		fs::write(release.join(format!("{}.sig", binary())), &swapped_back)?;
+		let relabeled = install_signed(&pwsh, dir.path(), &release, &openssl)?;
+
+		for output in [output, relabeled] {
+			assert!(!output.status.success());
+			assert!(
+				text(&output).contains("is not signed by the cuilo release key"),
+				"{}",
+				text(&output)
+			);
+		}
+		assert!(!installed(dir.path()).exists());
+		Ok(())
+	}
 }

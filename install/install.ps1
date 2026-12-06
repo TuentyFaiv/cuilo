@@ -79,7 +79,8 @@ function Assert-Signature([string]$OpenSsl, [string]$File, [string]$Comment) {
 	} finally {
 		$message.Dispose()
 	}
-	$signature = [Convert]::FromBase64String($lines[3] -replace '^signature ', '')
+	$encoded = $lines[3] -replace '^signature ', ''
+	$signature = [Convert]::FromBase64String($encoded)
 	[IO.File]::WriteAllBytes((Join-Path $tmp 'signature'), $signature)
 	# The release key as DER: the SubjectPublicKeyInfo header of an ML-DSA-87 key, then the key.
 	$spki = [byte[]](0x30, 0x82, 0x0a, 0x32, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x13, 0x03, 0x82, 0x0a, 0x21, 0x00)

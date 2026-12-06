@@ -9,7 +9,7 @@ editUrl: false
 
 The team policy at the project root: which packs a project accepts, and the most they may change in it.
 
-Editors can complete and check this file with its JSON Schema, [`policy.schema.json`](https://cuilo.dev/schemas/v2.0.0-beta.0/policy.schema.json). Point editors at it with a first line `#:schema https://cuilo.dev/schemas/v2.0.0-beta.0/policy.schema.json`, which Taplo (Even Better TOML) and Tombi read. The [team policies guide](/guides/team-policies/) explains each rule and how an org policy combines with a project's. Other versions are listed in [JSON Schemas](/reference/schemas/).
+Editors can complete and check this file with its JSON Schema, [`policy.schema.json`](https://cuilo.dev/schemas/v2.0.0-beta.1/policy.schema.json). Point editors at it with a first line `#:schema https://cuilo.dev/schemas/v2.0.0-beta.1/policy.schema.json`, which Taplo (Even Better TOML) and Tombi read. The [team policies guide](/guides/team-policies/) explains each rule and how an org policy combines with a project's. Other versions are listed in [JSON Schemas](/reference/schemas/).
 
 ## Fields
 

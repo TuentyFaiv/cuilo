@@ -9,7 +9,7 @@ editUrl: false
 
 The user's own config, outside every project: `<config dir>/cuilo/config.toml`.
 
-Editors can complete and check this file with its JSON Schema, [`user-config.schema.json`](https://cuilo.dev/schemas/v2.0.0-beta.0/user-config.schema.json). Point editors at it with a first line `#:schema https://cuilo.dev/schemas/v2.0.0-beta.0/user-config.schema.json`, which Taplo (Even Better TOML) and Tombi read. Other versions are listed in [JSON Schemas](/reference/schemas/).
+Editors can complete and check this file with its JSON Schema, [`user-config.schema.json`](https://cuilo.dev/schemas/v2.0.0-beta.1/user-config.schema.json). Point editors at it with a first line `#:schema https://cuilo.dev/schemas/v2.0.0-beta.1/user-config.schema.json`, which Taplo (Even Better TOML) and Tombi read. Other versions are listed in [JSON Schemas](/reference/schemas/).
 
 ## Fields
 

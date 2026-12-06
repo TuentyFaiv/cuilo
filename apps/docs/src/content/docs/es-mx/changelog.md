@@ -4,6 +4,10 @@ title: Registro de cambios
 description: Qué hay de nuevo en cada versión de cuilo, empezando por 2.0.0-alpha.0, la reescritura que reemplaza a tfverse.
 ---
 
+## 2.0.0-beta.1 (sin publicar)
+
+- En Windows, `install.ps1` se detenía con `Cannot find an overload for "FromBase64String"` cuando encontraba OpenSSL 3.5 o posterior, antes de instalar nada. Ahora revisa la firma ML-DSA-87 e instala.
+
 ## 2.0.0-beta.0 (2026-12-05)
 
 - cuilo 2 está en beta. Hasta la 2.0.0, los formatos y comandos todavía pueden cambiar, y aquí se enumera cada cambio incompatible y qué hacer.
