@@ -120,15 +120,25 @@ mod tests {
 		assert_eq!(spoken(Duration::from_secs(1)), "1 second");
 	}
 
-	/// Writes `script` as the executable `name` in `dir`.
+	/// Writes `script` as the executable `name` in `dir`. A child process writes it, so this multi-threaded test
+	/// process never holds it open for writing: on Linux, a process another test forks meanwhile would keep it busy
+	/// (`ETXTBSY`).
 	#[cfg(unix)]
 	fn fake_manager(dir: &Path, name: &str, script: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
-		use std::os::unix::fs::PermissionsExt as _;
+		use std::io::Write as _;
 
 		let file = dir.join(name);
-		fs::write(&file, script)?;
-		fs::set_permissions(&file, fs::Permissions::from_mode(0o755))?;
-		Ok(file)
+		let mut child = std::process::Command::new("/bin/sh")
+			.args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+			.arg(&file)
+			.stdin(std::process::Stdio::piped())
+			.spawn()?;
+		child.stdin.take().ok_or("no stdin")?.write_all(script.as_bytes())?;
+		if child.wait()?.success() {
+			Ok(file)
+		} else {
+			Err(format!("could not write {}", file.display()).into())
+		}
 	}
 
 	#[cfg(unix)]

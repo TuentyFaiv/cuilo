@@ -115,22 +115,37 @@ fn cache_release(dir: &Path, files: &BTreeMap<String, Vec<u8>>, more: &str) -> T
 /// shell builtins alone, since `PATH` is that folder.
 #[cfg(unix)]
 fn gh_attesting(files: &BTreeMap<String, Vec<u8>>) -> Result<tempfile::TempDir, Box<dyn Error>> {
-	use std::os::unix::fs::PermissionsExt as _;
-
 	use cuilo_core::model::Digest;
 
 	let bin = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR"))?;
 	let sha256 = Digest::of(&release_tarball(files)?).hex();
-	let program = bin.path().join("gh");
-	fs::write(
-		&program,
-		format!(
+	write_executable(
+		&bin.path().join("gh"),
+		&format!(
 			"#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\necho '[{{\"verificationResult\":{{\"statement\":{{\"subject\":[{{\"name\":\"acme-ui-1.0.0.tar.gz\",\"digest\":{{\"sha256\":\"{sha256}\"}}}}]}},\"signature\":{{\"certificate\":{{\"sourceRepositoryURI\":\"https://github.com/acme/packs\"}}}}}}}}]'\n",
 			bin.path().join("args").display()
 		),
 	)?;
-	fs::set_permissions(&program, fs::Permissions::from_mode(0o755))?;
 	Ok(bin)
+}
+
+/// Writes an executable through a child process, so this multi-threaded test process never holds it open
+/// for writing: on Linux, a process another test forks meanwhile would keep it busy (`ETXTBSY`).
+#[cfg(unix)]
+fn write_executable(path: &Path, contents: &str) -> Result<(), Box<dyn Error>> {
+	use std::io::Write as _;
+
+	let mut child = std::process::Command::new("/bin/sh")
+		.args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+		.arg(path)
+		.stdin(std::process::Stdio::piped())
+		.spawn()?;
+	child.stdin.take().ok_or("no stdin")?.write_all(contents.as_bytes())?;
+	if child.wait()?.success() {
+		Ok(())
+	} else {
+		Err(format!("could not write {}", path.display()).into())
+	}
 }
 
 /// [`cuilo`] with the fake `gh` of `bin` on `PATH`.
