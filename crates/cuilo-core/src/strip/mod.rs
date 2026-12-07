@@ -499,16 +499,30 @@ export function useBadge(initial = "sm") {
 	#[cfg(unix)]
 	mod fakes {
 		use std::fs;
-		use std::os::unix::fs::PermissionsExt as _;
+		use std::io::Write as _;
 
 		use super::*;
 
-		/// A program named `name` in `dir` that reads its input and then runs `body`.
+		/// A program named `name` in `dir` that reads its input and then runs `body`. A child process writes it, so
+		/// this multi-threaded test process never holds it open for writing: on Linux, a process another test forks
+		/// meanwhile would keep it busy (`ETXTBSY`).
 		fn fake(dir: &Path, name: &str, body: &str) -> TestResult {
 			let file = dir.join(name);
-			fs::write(&file, format!("#!/bin/sh\ncat > /dev/null\n{body}\n"))?;
-			fs::set_permissions(&file, fs::Permissions::from_mode(0o755))?;
-			Ok(())
+			let mut child = std::process::Command::new("/bin/sh")
+				.args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+				.arg(&file)
+				.stdin(std::process::Stdio::piped())
+				.spawn()?;
+			child
+				.stdin
+				.take()
+				.ok_or("no stdin")?
+				.write_all(format!("#!/bin/sh\ncat > /dev/null\n{body}\n").as_bytes())?;
+			if child.wait()?.success() {
+				Ok(())
+			} else {
+				Err(format!("could not write {}", file.display()).into())
+			}
 		}
 
 		const STRIPPED: &str = r#"printf '%s' '{"version":"9.9.9","files":[{"code":"const a         = 1"}]}'"#;

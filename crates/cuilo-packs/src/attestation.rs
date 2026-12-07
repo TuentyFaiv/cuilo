@@ -307,24 +307,34 @@ mod tests {
 	#[cfg(unix)]
 	mod gh {
 		use std::fs;
-		use std::os::unix::fs::PermissionsExt as _;
+		use std::io::Write as _;
 
 		use super::*;
+
+		/// Writes an executable through a child process, so this multi-threaded test process never holds it
+		/// open for writing: on Linux, a process another test forks meanwhile would keep it busy (`ETXTBSY`).
+		fn write_executable(path: &std::path::Path, contents: &str) {
+			let mut child = std::process::Command::new("/bin/sh")
+				.args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+				.arg(path)
+				.stdin(std::process::Stdio::piped())
+				.spawn()
+				.unwrap();
+			child.stdin.take().unwrap().write_all(contents.as_bytes()).unwrap();
+			assert!(child.wait().unwrap().success(), "could not write {}", path.display());
+		}
 
 		/// A fake `gh` in the private folder `bin` of `dir`, which logs its arguments and environment there and answers
 		/// with `script`; returns that folder, the `PATH` to find it on.
 		fn fake(dir: &std::path::Path, script: &str) -> PathBuf {
 			let bin = dir.join("bin");
 			fs::create_dir_all(&bin).unwrap();
-			let program = bin.join("gh");
-			fs::write(
-				&program,
-				format!(
+			write_executable(
+				&bin.join("gh"),
+				&format!(
 					"#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$(dirname \"$0\")/args\"\nenv > \"$(dirname \"$0\")/env\"\n{script}"
 				),
-			)
-			.unwrap();
-			fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+			);
 			bin
 		}
 

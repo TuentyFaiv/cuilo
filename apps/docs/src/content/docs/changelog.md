@@ -4,6 +4,10 @@ title: Changelog
 description: What is new in each cuilo version, starting with 2.0.0-alpha.0, the rewrite that replaces tfverse.
 ---
 
+## 2.0.0-beta.1 (unreleased)
+
+- On Windows, `install.ps1` stopped with `Cannot find an overload for "FromBase64String"` when it found OpenSSL 3.5 or later, before it installed anything. It now checks the ML-DSA-87 signature and installs.
+
 ## 2.0.0-beta.0 (2026-12-05)
 
 - cuilo 2 is in beta. Until 2.0.0, formats and commands can still change, and each breaking change is listed here with what to do.

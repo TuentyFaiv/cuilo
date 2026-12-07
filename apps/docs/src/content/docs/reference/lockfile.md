@@ -9,7 +9,7 @@ editUrl: false
 
 `cuilo.lock`: what cuilo generated, so updates can merge with local edits; commit it.
 
-Editors can complete and check this file with its JSON Schema, [`lock.schema.json`](https://cuilo.dev/schemas/v2.0.0-beta.0/lock.schema.json). cuilo rewrites this file on every change, so it carries no `#:schema` line; tools that check it can load the schema from that URL. Other versions are listed in [JSON Schemas](/reference/schemas/).
+Editors can complete and check this file with its JSON Schema, [`lock.schema.json`](https://cuilo.dev/schemas/v2.0.0-beta.1/lock.schema.json). cuilo rewrites this file on every change, so it carries no `#:schema` line; tools that check it can load the schema from that URL. Other versions are listed in [JSON Schemas](/reference/schemas/).
 
 ## Fields
 

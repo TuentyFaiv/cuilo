@@ -214,19 +214,33 @@ fn propose_should_write_a_patch_that_renders_the_template_back_to_the_edited_fil
 /// Writes `folder/gh`, a script that appends `name` and its arguments to `log` and fails as `gh` does signed out.
 #[cfg(unix)]
 fn fake_gh(folder: &Path, name: &str, log: &Path) -> TestResult {
-	use std::os::unix::fs::PermissionsExt as _;
-
 	fs::create_dir_all(folder)?;
-	let gh = folder.join("gh");
-	fs::write(
-		&gh,
-		format!(
+	write_executable(
+		&folder.join("gh"),
+		&format!(
 			"#!/bin/sh\necho \"{name} $*\" >> '{}'\necho 'not signed in' >&2\nexit 1\n",
 			log.display()
 		),
-	)?;
-	fs::set_permissions(&gh, fs::Permissions::from_mode(0o755))?;
-	Ok(())
+	)
+}
+
+/// Writes an executable through a child process, so this multi-threaded test process never holds it open
+/// for writing: on Linux, a process another test forks meanwhile would keep it busy (`ETXTBSY`).
+#[cfg(unix)]
+fn write_executable(path: &Path, contents: &str) -> TestResult {
+	use std::io::Write as _;
+
+	let mut child = std::process::Command::new("/bin/sh")
+		.args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+		.arg(path)
+		.stdin(std::process::Stdio::piped())
+		.spawn()?;
+	child.stdin.take().ok_or("no stdin")?.write_all(contents.as_bytes())?;
+	if child.wait()?.success() {
+		Ok(())
+	} else {
+		Err(format!("could not write {}", path.display()).into())
+	}
 }
 
 #[cfg(unix)]

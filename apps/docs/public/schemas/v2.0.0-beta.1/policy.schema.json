@@ -1,0 +1,242 @@
+{
+  "$defs": {
+    "Banned": {
+      "additionalProperties": false,
+      "description": "A package no piece may add.",
+      "properties": {
+        "ecosystem": {
+          "$ref": "#/$defs/Ecosystem",
+          "description": "The package's registry."
+        },
+        "name": {
+          "description": "Package name as its registry writes it, e.g. `left-pad`, `openssl` or `github.com/pkg/errors`. Names compare as\nthe registry does: crates ignore case and `-` versus `_`, Python packages follow PEP 503, and npm, pub and\nPackagist names ignore case.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why, shown in the error, e.g. `\"unmaintained; use date-fns\"`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VersionRange"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Only these versions, e.g. `<4.17.21` or `>=1.0, <1.2`; unset bans every version. A piece is blocked when the\nversions its requirement allows include one of them, and also when cuilo cannot read its requirement: it reads\nthe requirements of npm, Cargo, pub, Go, Python and Ruby gems, not Packagist's."
+        }
+      },
+      "required": [
+        "ecosystem",
+        "name"
+      ],
+      "type": "object"
+    },
+    "Ceilings": {
+      "additionalProperties": false,
+      "description": "Ceilings on what packs may do; each one left unset leaves it to the packs' own permissions.",
+      "properties": {
+        "dependencies": {
+          "description": "Whether pieces may add packages to the project, such as npm packages or crates. Default `true`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "migrations": {
+          "description": "Whether `cuilo update` may run a pack's migrations. With `false`, an update that crosses one is blocked unless\nit skips them with `--no-migrate`. Default `true`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "patches": {
+          "description": "Whether pieces may patch files the project already has, such as an entry file or `.env.example`, wiring steps\nincluded. Default `true`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "write": {
+          "description": "Globs of the only paths any pack may create, change or delete, e.g. `[\"src/**\", \"tests/**\"]`. Inside them, each\npack's own `permissions.write` and what you grant it still apply.",
+          "items": {
+            "$ref": "#/$defs/Glob"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Ecosystem": {
+      "description": "A package registry.",
+      "oneOf": [
+        {
+          "const": "npm",
+          "description": "npm (`package.json`), also used by Bun, pnpm, Yarn and Deno.",
+          "type": "string"
+        },
+        {
+          "const": "cargo",
+          "description": "crates.io (`Cargo.toml`).",
+          "type": "string"
+        },
+        {
+          "const": "pypi",
+          "description": "The Python Package Index (`pyproject.toml`).",
+          "type": "string"
+        },
+        {
+          "const": "go",
+          "description": "Go modules (`go.mod`).",
+          "type": "string"
+        },
+        {
+          "const": "pub",
+          "description": "pub.dev (`pubspec.yaml`).",
+          "type": "string"
+        },
+        {
+          "const": "rubygems",
+          "description": "The Ruby gem registry (`Gemfile`).",
+          "type": "string"
+        },
+        {
+          "const": "packagist",
+          "description": "Packagist (`composer.json`).",
+          "type": "string"
+        }
+      ]
+    },
+    "Extends": {
+      "additionalProperties": false,
+      "description": "The org policy a project's policy builds on, pinned by its hash.",
+      "properties": {
+        "sha256": {
+          "description": "SHA-256 of the file at `url` as 64 hex digits, the output of `shasum -a 256`. cuilo refuses a download with any\nother hash, so change it when the org publishes a new version.",
+          "pattern": "^[0-9a-fA-F]{64}$",
+          "type": "string"
+        },
+        "url": {
+          "description": "HTTPS address of the org policy, e.g. `https://policies.acme.dev/cuilo.policy.toml`. The `auth` your user\nconfig sets for its host is sent with the download, so a private host works.",
+          "pattern": "^https://",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "sha256"
+      ],
+      "type": "object"
+    },
+    "Glob": {
+      "description": "Relative path glob: `*` within a segment, `?` one character, `**` any segments.",
+      "minLength": 1,
+      "type": "string"
+    },
+    "PackRules": {
+      "additionalProperties": false,
+      "description": "Rules on the packs themselves; each list left unset allows anything.",
+      "properties": {
+        "attestations": {
+          "description": "With `true`, every pack except official ones must come from a release tarball of a GitHub repository with a\nGitHub attestation from that repository, which cuilo checks with `gh attestation verify` before it uses the\ntarball; a `gh:` source, or a namespace that points to one, loads the release tarball of its tag. A pack from a\nfolder, a `git:` repository, a registry item or a tarball outside GitHub releases is refused. Default `false`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "licenses": {
+          "description": "SPDX license identifiers a pack's `license` in `pack.toml` may use, e.g. `[\"MIT\", \"Apache-2.0\"]`, or\n`\"Apache-2.0 WITH LLVM-exception\"` for an exception. `MIT OR GPL-3.0-only` passes because one side does; `MIT\nAND GPL-3.0-only` needs both. With a list, a pack without a `license` is refused.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "reviewed_only": {
+          "description": "With `true`, every pack except official ones must be one the [community directory](https://cuilo.dev/directory/)\nlists as Reviewed, signed by the key its listing pins: a pack the directory lists as Signed, not reviewed, or\ndoes not list, is refused, whatever its source. cuilo reads the directory's index once an hour, and without it,\noffline for more than a week, refuses every pack but official ones. Default `false`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "signers": {
+          "description": "Ids of signing keys, the 64 hex digits `cuilo pack keygen` prints; every pack except official ones must carry a\nvalid signature by one of them. cuilo checks signatures by these keys even when your user config does not trust them, and still refuses\nrevoked keys.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "sources": {
+          "description": "The sources packs may come from, e.g. `[\"official:\", \"@acme\", \"gh:acme/*\"]`. An entry is a kind of source\n(`official:`, `path:`, `gh:`, `git:`, `https://` or `registry:`), a namespace of the project's `sources`\n(`@acme`), or a source where `*` stands for any text, with its owner or host written out (`gh:acme/*`,\n`https://packs.acme.dev/*`, `path:./packs/*`). A pack from a namespace also passes when what the namespace\npoints to passes. cuilo downloads nothing from a source the list leaves out.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "VersionRange": {
+      "description": "Versions in Cargo's syntax, e.g. `^1.2`, `~1.2.3` or `>=1.0, <3`; a bare `1.2` means `^1.2`.",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The team policy at the project root: which packs a project accepts, and the most they may change in it.",
+  "properties": {
+    "banned": {
+      "description": "Packages no piece may add, e.g. `[[banned]]` with `ecosystem = \"npm\"` and `name = \"left-pad\"`.",
+      "items": {
+        "$ref": "#/$defs/Banned"
+      },
+      "type": "array"
+    },
+    "extends": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Extends"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "An org-wide policy this one builds on, e.g. `{ url = \"https://policies.acme.dev/cuilo.policy.toml\", sha256 =\n\"<64 hex digits>\" }`. Its rules apply as well as this file's, which can only add to them. cuilo downloads it\nonce, keeps it in its cache and refuses any other content; an org policy cannot extend another."
+    },
+    "packs": {
+      "$ref": "#/$defs/PackRules",
+      "description": "Where packs may come from, who must sign them and which licenses they may carry; the pack a plan comes from\nand every pack it requires are checked."
+    },
+    "permissions": {
+      "$ref": "#/$defs/Ceilings",
+      "description": "The most any pack may do in the project, whatever its own `permissions` declare or you grant it."
+    },
+    "schema_version": {
+      "description": "Format version; must be `1`, so a policy written for a later format is refused rather than half read.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version"
+  ],
+  "title": "PolicyFile",
+  "type": "object"
+}

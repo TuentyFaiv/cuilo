@@ -5,8 +5,9 @@
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
-use std::os::unix::fs::PermissionsExt as _;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use cuilo_core::model::Digest;
@@ -18,6 +19,22 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 const RELEASE: &str = "https://github.com/acme/packs/releases/download/v1.0.0/acme-ui-1.0.0.tar.gz";
 const REQUIRED: &str = "`--require-attestation`";
+
+/// Writes an executable through a child process, so this multi-threaded test process never holds it open
+/// for writing: on Linux, a process another test forks meanwhile would keep it busy (`ETXTBSY`).
+fn write_executable(path: &Path, contents: &str) -> TestResult {
+	let mut child = Command::new("/bin/sh")
+		.args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+		.arg(path)
+		.stdin(Stdio::piped())
+		.spawn()?;
+	child.stdin.take().ok_or("no stdin")?.write_all(contents.as_bytes())?;
+	if child.wait()?.success() {
+		Ok(())
+	} else {
+		Err(format!("could not write {}", path.display()).into())
+	}
+}
 
 /// Serves the release tarball at [`RELEASE`] and records every URL asked for.
 #[derive(Debug, Default)]
@@ -84,13 +101,10 @@ impl Setup {
 
 	/// Puts a fake `gh` into the private `bin` folder that answers with `script`.
 	fn gh(&self, script: &str) -> TestResult {
-		let program = self.bin().join("gh");
-		fs::write(
-			&program,
-			format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$(dirname \"$0\")/args\"\n{script}"),
-		)?;
-		fs::set_permissions(&program, fs::Permissions::from_mode(0o755))?;
-		Ok(())
+		write_executable(
+			&self.bin().join("gh"),
+			&format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$(dirname \"$0\")/args\"\n{script}"),
+		)
 	}
 
 	/// What `gh attestation verify --format json` prints for an attestation of `sha256` from `repository`.
